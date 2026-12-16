@@ -394,7 +394,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-16f';
+const BUILD = '2026-12-16g';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1350,9 +1350,9 @@ function renderMoney() {
   // Tiền hàng tồn (có dấu tích)
   h += `<div class="card mbank${inc.stock ? '' : ' off'}">
       <label class="tick"><input type="checkbox" id="incStock" ${inc.stock ? 'checked' : ''}><b>📦 Tiền hàng tồn</b><span>${inc.stock ? 'đang tính vào' : 'không tính'}</span></label>
-      <div class="mrow tot" style="margin-top:6px"><span>${sk.codes} mã · ${fmtNum(sk.qty)} cái</span><b>${fmtMoney(stock)}</b></div>
+      <div class="mrow tot" style="margin-top:6px"><span>${sk.skus} SKU · ${fmtNum(sk.qty)} cái${sk.low + sk.out ? ' · <b style="color:var(--amber)">' + (sk.low + sk.out) + ' sắp hết</b>' : ''}</span><b>${fmtMoney(stock)}</b></div>
       ${sk.noPrice ? `<small style="color:var(--amber)">⚠️ ${sk.noPrice} mã chưa có giá chung, chưa được tính tiền.</small>` : ''}
-      <button class="btn sm" id="goStock" style="width:100%;margin-top:6px">Xem / ＋ Nhập mã hàng tồn</button></div>`;
+      <button class="btn sm" id="goStock" style="width:100%;margin-top:6px">Xem kho từng SKU · Cộng kho hàng hoàn</button></div>`;
 
   // Tiền chi tiêu (có dấu tích) – chi tiết ở tab Chi tiêu
   h += `<div class="card mbank${inc.spend ? '' : ' off'}">
@@ -1486,97 +1486,243 @@ function addSpendForm() {
   setTimeout(() => $('#spName')?.focus(), 50);
 }
 
-/* ---- Tab con: Tồn kho (mã hàng + số lượng; tiền = số lượng × Giá chung ở Hàng & giá) ---- */
+/* ---- Tab con: Tồn kho theo SKU (mã + màu + size). Tiền = tồn × Giá chung của mã SP ở Hàng & giá.
+   Tiện ích trên VPS tự trừ theo các lượt in ShipXanh lúc 9h và 20h; hàng hoàn / đơn hủy thì bấm tay cộng lại. ---- */
 const fmtShortM = n => n ? fmtShort(n) : '0đ';
 const stockPrice = code => listPrice(defList(), code);
+const LOW_STOCK = 2;
 function stockSummary(items) {
-  const rows = items.map(it => { const price = stockPrice(it.code); return Object.assign({}, it, { price, value: price * it.qty, p: prodOf(it.code) }); })
-    .sort((a, b) => b.value - a.value || a.code.localeCompare(b.code));
-  return { rows, total: rows.reduce((a, r) => a + r.value, 0), qty: rows.reduce((a, r) => a + r.qty, 0), codes: rows.length, noPrice: rows.filter(r => !r.price).length };
+  const rows = items.map(it => { const price = stockPrice(it.code); return Object.assign({}, it, { price, value: price * Math.max(0, it.qty), p: prodOf(it.code) }); });
+  const groups = {};
+  rows.forEach(r => { (groups[r.code] = groups[r.code] || { code: r.code, p: r.p, price: r.price, rows: [], qty: 0, value: 0 }).rows.push(r); });
+  const list = Object.values(groups).map(g => {
+    g.rows.sort((a, b) => a.sku.localeCompare(b.sku));
+    g.qty = g.rows.reduce((a, r) => a + Math.max(0, r.qty), 0);
+    g.value = g.rows.reduce((a, r) => a + r.value, 0);
+    g.name = g.p?.name || g.rows.find(r => r.name)?.name || '';
+    return g;
+  }).sort((a, b) => a.code.localeCompare(b.code, 'vi', { numeric: true }));
+  return {
+    rows, groups: list, total: rows.reduce((a, r) => a + r.value, 0), qty: rows.reduce((a, r) => a + Math.max(0, r.qty), 0),
+    skus: rows.length, codes: list.length, noPrice: list.filter(g => !g.price).length,
+    low: rows.filter(r => r.qty > 0 && r.qty <= LOW_STOCK).length, out: rows.filter(r => r.qty <= 0).length
+  };
+}
+const skuVariant = r => r.variant || r.sku.replace(/^[^-]*-?\s*/, '') || r.sku;
+const qtyColor = q => q <= 0 ? 'var(--red)' : q <= LOW_STOCK ? 'var(--amber)' : 'var(--ink)';
+
+let kxWaitTimer = null;
+function kxWatch(sinceMs) {
+  clearTimeout(kxWaitTimer);
+  const end = Date.now() + 5 * 60000;
+  const tick = async () => {
+    if (S.view !== 'tien' || Date.now() > end) return;
+    await loadMoney(true);
+    const last = S.money?.kx?.last;
+    if (last && last.at >= sinceMs) { toast((last.ok ? '✅ ' : '⚠️ ') + last.msg); return; }
+    kxWaitTimer = setTimeout(tick, 8000);
+  };
+  kxWaitTimer = setTimeout(tick, 8000);
 }
 
 function renderStock(head, sk) {
   const d = S.money;
   const inc = d.inc || {};
+  const kx = d.kx || {};
+  const ed = isEditor();
   const q = S.stockQ || '';
-  let h = head + `<div class="card bigdebt"><span>Tiền hàng tồn (${sk.codes} mã · ${fmtNum(sk.qty)} cái)</span><b>${fmtMoney(sk.total)}</b>
+  const vpsOn = kx.lastPoll && Date.now() - kx.lastPoll < 3 * 60000;
+  const last = kx.last;
+  const waiting = (kx.req && (!last || last.at < kx.req)) || (kx.seedReq && (!last || last.at < kx.seedReq));
+  let h = head + `<div class="card bigdebt"><span>Tiền hàng tồn (${sk.skus} SKU · ${fmtNum(sk.qty)} cái)</span><b>${fmtMoney(sk.total)}</b>
       <label class="tick" style="justify-content:center;margin-top:6px"><input type="checkbox" id="incStock2" ${inc.stock ? 'checked' : ''}>
       <span>${inc.stock ? 'Đang tính vào trang Tổng tiền' : 'Không tính vào trang Tổng tiền'}</span></label>
-      <small class="mini" style="display:block;margin-top:4px">Giá lấy theo ${esc(defList() || 'giá chung')} ở tab 👕 Hàng &amp; giá.</small></div>
-    <button class="btn pri" id="skAdd" style="width:100%;font-size:17px;padding:14px;margin-bottom:12px">＋ Nhập mã hàng tồn</button>`;
+      <small class="mini" style="display:block;margin-top:4px">Giá lấy theo ${esc(defList() || 'giá chung')} ở tab 👕 Hàng &amp; giá.</small></div>`;
+
+  // Tự trừ kho ShipXanh
+  h += `<div class="card"><div class="mrow" style="align-items:center"><b style="color:var(--ink)">🤖 Tự trừ kho theo ShipXanh</b>
+      <span style="color:${kx.start ? 'var(--teal)' : 'var(--muted)'};font-weight:700">${kx.start ? 'ĐANG BẬT' : 'CHƯA BẬT'}</span></div>`;
+  if (kx.start) {
+    h += `<small class="mini" style="display:block">Mỗi ngày lúc ${(kx.slots || [9, 20]).map(x => x + 'h').join(' và ')}, VPS mở ShipXanh, đọc các lượt in mới (từ ${new Date(kx.start).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}) rồi trừ kho. Mỗi lượt in chỉ trừ 1 lần.</small>`;
+  } else {
+    h += `<small class="mini" style="display:block">Cách bật: <b>1.</b> Bấm <b>📥 Lấy SKU từ ShipXanh</b> để có sẵn danh sách SKU. <b>2.</b> Gõ số đang tồn cho từng SKU (bấm ✏️). <b>3.</b> Bấm <b>▶️ Bắt đầu tự trừ</b> – chỉ các lượt in sau lúc đó mới bị trừ.</small>`;
+  }
+  h += `<div class="mini" style="margin-top:6px">${vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + (kx.lastPoll ? agoText(kx.lastPoll) : '(chưa lần nào)') + ' – kiểm tra Chrome trên VPS'}</div>`;
+  if (last) h += `<div class="mini" style="margin-top:2px;color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần chạy gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>`;
+  if (waiting) h += `<div class="mini" style="margin-top:2px;color:var(--pri)">⏳ Đang chờ VPS làm (1–3 phút)…</div>`;
+  h += `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">` +
+    (kx.start ? `<button class="btn pri sm" id="kxRun" style="flex:1">🔄 Trừ kho ngay</button>` : '') +
+    `<button class="btn sm" id="kxSeed" style="flex:1">📥 Lấy SKU từ ShipXanh</button>` +
+    (!kx.start && ed ? `<button class="btn pri sm" id="kxStart" style="flex:1">▶️ Bắt đầu tự trừ</button>` : '') + `</div>`;
+  if ((kx.tasks || []).length) h += `<details style="margin-top:8px"><summary class="mini">Các lượt in đã xử lý</summary>${kx.tasks.map(t =>
+      `<div class="mrow mini"><span>#${esc(t.id)} · in ${esc(t.created)} · ${t.orders} đơn</span><span style="color:${/^Lỗi/.test(t.result) ? 'var(--red)' : 'var(--muted)'}">${esc(t.result)}</span></div>`).join('')}</details>`;
+  h += `</div>`;
+
+  h += `<div class="row" style="margin-bottom:12px;gap:8px"><button class="btn pri" id="skIn" style="flex:2;padding:12px;flex-direction:column;gap:2px"><span>↩️ Cộng kho</span><small style="font-weight:500">hàng hoàn · đơn hủy · nhập hàng</small></button>
+      <button class="btn" id="skAdd" style="flex:1">＋ Thêm SKU</button></div>`;
   if (sk.noPrice) h += `<div class="note w" style="margin:0 0 10px">⚠️ ${sk.noPrice} mã chưa có giá chung nên đang tính 0đ. Vào 👕 Hàng &amp; giá để điền giá.</div>`;
-  if (sk.codes > 6) h += `<input class="in" id="skQ" placeholder="🔍 Tìm mã trong tồn kho…" value="${esc(q)}" style="margin-bottom:10px">`;
+  if (sk.low || sk.out) h += `<div class="seg" style="margin:0 0 10px"><button data-skf="" class="${!S.stockF ? 'on' : ''}">Tất cả</button>
+      <button data-skf="low" class="${S.stockF === 'low' ? 'on' : ''}">⚠️ Sắp hết / hết (${sk.low + sk.out})</button></div>`;
+  if (sk.skus > 8) h += `<input class="in" id="skQ" placeholder="🔍 Tìm SKU, màu, size…" value="${esc(q)}" style="margin-bottom:10px">`;
+
   const nq = norm(q);
-  const rows = sk.rows.filter(r => !nq || norm(r.code + ' ' + (r.p?.name || r.name)).includes(nq));
-  h += rows.length ? `<div class="card">${rows.map(r => `<div class="mrow" style="align-items:center;gap:8px">
-        ${thumbHtml(r.code, 's')}
-        <span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(r.code)}</b> ${esc(r.p?.name || r.name)}<br>
-        <small style="color:var(--muted)">${fmtNum(r.qty)} ${esc(unitOf(r.code))} × ${r.price ? fmtMoney(r.price) : '<span style="color:var(--amber)">chưa có giá</span>'}</small></span>
-        <b>${fmtMoney(r.value)}</b>
-        <button class="btn sm" data-skedit="${esc(r.code)}" title="Sửa số lượng" style="flex:0 0 auto">✏️</button></div>`).join('')}</div>`
-    : `<div class="empty">${sk.codes ? 'Không thấy mã nào.' : 'Chưa nhập mã hàng tồn nào. Bấm <b>＋ Nhập mã hàng tồn</b>.'}</div>`;
+  let shown = 0;
+  sk.groups.forEach(g => {
+    const rows = g.rows.filter(r => (!nq || norm(r.sku + ' ' + r.variant + ' ' + g.code + ' ' + g.name).includes(nq)) && (S.stockF !== 'low' || r.qty <= LOW_STOCK));
+    if (!rows.length) return;
+    shown += rows.length;
+    h += `<div class="card" style="padding:10px 12px"><div class="mrow" style="align-items:center;gap:8px;border-bottom:1px solid var(--line);padding-bottom:6px">
+        ${thumbHtml(g.code, 's')}<span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(g.code)}</b> ${esc(g.name)}<br>
+        <small style="color:var(--muted)">${fmtNum(g.qty)} cái × ${g.price ? fmtMoney(g.price) : '<span style="color:var(--amber)">chưa có giá</span>'}</small></span><b>${fmtMoney(g.value)}</b></div>` +
+      rows.map(r => `<div class="mrow" style="align-items:center;gap:8px">
+        <span style="flex:1;min-width:0;color:var(--ink)">${esc(skuVariant(r))}<br><small style="color:var(--muted)">${esc(r.sku)}</small></span>
+        <b style="font-size:18px;color:${qtyColor(r.qty)}">${fmtNum(r.qty)}</b>
+        <button class="btn sm" data-skedit="${esc(r.key)}" title="Sửa số tồn" style="flex:0 0 auto">✏️</button></div>`).join('') + `</div>`;
+  });
+  if (!shown) h += `<div class="empty">${sk.skus ? 'Không thấy SKU nào.' : 'Chưa có SKU nào. Bấm <b>📥 Lấy SKU từ ShipXanh</b> hoặc <b>＋ Thêm SKU</b>.'}</div>`;
+
+  const log = d.stockLog || [];
+  if (log.length) h += `<div class="card"><h4 style="margin:0 0 6px">📒 Nhật ký kho</h4>${log.slice(0, 40).map(l =>
+      `<div class="mrow mini" style="gap:6px"><span style="flex:1;min-width:0">${esc(l.at)} · ${esc(l.type)}${l.task ? ' ' + esc(l.task) : ''} · <b style="color:var(--ink)">${esc(l.sku)}</b>${l.note ? ' · ' + esc(l.note) : ''}</span>
+       <span style="white-space:nowrap"><b style="color:${l.delta < 0 ? 'var(--red)' : 'var(--teal)'}">${l.delta > 0 ? '+' : ''}${fmtNum(l.delta)}</b> → ${fmtNum(l.after)}</span></div>`).join('')}</div>`;
+
   $('#tienBody').innerHTML = h;
   $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
+  $$('[data-skf]').forEach(b => b.onclick = () => { S.stockF = b.dataset.skf; renderMoney(); });
   $('#incStock2').onchange = async e => {
     const v = e.target.checked; d.inc = Object.assign({}, d.inc, { stock: v }); renderMoney();
     try { const r = await api('setMoneyInc', { stock: v }); d.inc = r.inc; renderMoney(); } catch (er) { toast(er.message); loadMoney(true); }
   };
-  $('#skAdd').onclick = () => stockForm('');
-  $$('[data-skedit]').forEach(b => b.onclick = () => stockForm(b.dataset.skedit));
+  const kxCall = async (btn, payload, msg) => {
+    btn.disabled = true;
+    try { const t = Date.now(); await api('kxRequest', payload); toast(msg); await loadMoney(true); kxWatch(t - 5000); }
+    catch (e) { toast(e.message); btn.disabled = false; }
+  };
+  const kr = $('#kxRun'); if (kr) kr.onclick = () => kxCall(kr, {}, 'Đã gửi lệnh. VPS sẽ trừ kho trong 1–3 phút.');
+  $('#kxSeed').onclick = () => kxCall($('#kxSeed'), { seed: true }, 'Đã gửi lệnh. VPS sẽ đọc 12 lượt in gần nhất để lấy SKU (2–5 phút).');
+  const ks = $('#kxStart');
+  if (ks) ks.onclick = async () => {
+    if (!confirm('Bắt đầu tự trừ kho từ BÂY GIỜ?\n\nCác lượt in ShipXanh tạo sau lúc này sẽ tự trừ vào kho. Anh đã gõ đủ số tồn cho các SKU chưa?')) return;
+    ks.disabled = true;
+    try { await api('kxStart', {}); toast('✅ Đã bật tự trừ kho.'); await loadMoney(true); } catch (e) { toast(e.message); ks.disabled = false; }
+  };
+  $('#skIn').onclick = () => stockInForm();
+  $('#skAdd').onclick = () => addSkuForm();
+  $$('[data-skedit]').forEach(b => b.onclick = () => stockEditForm(b.dataset.skedit));
   const qi = $('#skQ');
   if (qi) qi.oninput = () => { S.stockQ = qi.value; renderMoney(); const n = $('#skQ'); n.focus(); n.setSelectionRange(qi.value.length, qi.value.length); };
 }
 
-/** Nhập / sửa số lượng tồn của một mã. Gõ mã giống lúc ghi phiếu (chỉ cần số, vd 23 ra AG23). */
-function stockForm(code) {
-  const items = S.money?.stockItems || [];
-  let cur = code ? prodOf(code) || { code, name: '' } : null;
-  openSheet(`<h2>${code ? '✏️ Sửa số lượng tồn' : '＋ Nhập mã hàng tồn'}</h2>
-    <label class="lbl">Mã hàng (gõ số hoặc tên)</label>
-    <input class="in" id="skCode" value="${esc(code || '')}" autocomplete="off" ${code ? 'readonly' : ''} style="margin-bottom:4px">
-    <div id="skSugg"></div>
-    <div id="skInfo" class="mini" style="margin:4px 0 8px"></div>
-    <label class="lbl">Số lượng còn tồn</label><input class="in" id="skQty" inputmode="decimal" style="margin-bottom:4px;font-size:18px">
-    <small class="mini" style="display:block;margin-bottom:8px">Gõ số đang còn trong kho (thay số cũ). Gõ 0 để bỏ mã này khỏi tồn kho.</small>
-    <div class="row" style="margin-top:10px"><button class="btn" id="skNo">Thôi</button>
-      ${code ? '' : '<button class="btn" id="skMore">Lưu &amp; nhập tiếp</button>'}<button class="btn pri" id="skOk">Lưu</button></div>`);
-  const ci = $('#skCode'), qi = $('#skQty');
-  const showInfo = () => {
-    if (!cur) { $('#skInfo').textContent = ''; return; }
-    const have = items.find(x => x.code === cur.code);
-    const price = stockPrice(cur.code);
-    $('#skInfo').innerHTML = `<b style="color:var(--ink)">${esc(cur.code)} ${esc(cur.name || '')}</b> · Giá chung ${price ? fmtMoney(price) : '<span style="color:var(--amber)">chưa có</span>'}` +
-      (have ? ` · <b>đang tồn ${fmtNum(have.qty)}</b>` : '');
-    if (have && !qi.value) qi.value = fmtNum(have.qty).replace(/\./g, '');
-  };
-  const pick = c => { cur = prodOf(c); ci.value = cur.code + ' ' + cur.name; $('#skSugg').innerHTML = ''; showInfo(); qi.focus(); qi.select(); };
-  ci.oninput = () => {
-    cur = null; showInfo();
-    const r = ci.value.trim() ? searchProducts(ci.value).slice(0, 6) : [];
-    $('#skSugg').innerHTML = r.length ? `<div class="sugg">${r.map(({ p }) => `<button type="button" class="si" data-skp="${esc(p.code)}" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px;border:0;background:none">
-        ${thumbHtml(p.code, 's')}<span><b>${esc(p.code)}</b> ${esc(p.name)}<br><small class="mini">${stockPrice(p.code) ? fmtMoney(stockPrice(p.code)) : 'chưa có giá'}</small></span></button>`).join('')}</div>`
-      : (ci.value.trim() ? '<div class="mini" style="color:var(--red)">Không có mã này trong Hàng &amp; giá.</div>' : '');
-    $$('[data-skp]').forEach(b => b.onclick = () => pick(b.dataset.skp));
-  };
-  ci.onkeydown = e => { if (e.key === 'Enter') { const f = $('[data-skp]'); if (f) { e.preventDefault(); pick(f.dataset.skp); } } };
-  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ($('#skMore') || $('#skOk')).click(); } };
-  showInfo();
-  $('#skNo').onclick = closeSheet;
-  const save = async more => {
-    if (!cur) { toast('Chọn mã hàng trong danh sách gợi ý.'); return; }
-    const qty = parseNum(qi.value);
-    if (qi.value.trim() === '' || qty < 0) { toast('Gõ số lượng.'); return; }
+/** Sửa tay số tồn của một SKU. */
+function stockEditForm(key) {
+  const it = (S.money?.stockItems || []).find(x => x.key === key);
+  if (!it) return;
+  openSheet(`<h2>✏️ Sửa số tồn</h2>
+    <div class="mini" style="margin-bottom:8px"><b style="color:var(--ink)">${esc(it.sku)}</b> · ${esc(skuVariant(it))}<br>Đang tồn: <b>${fmtNum(it.qty)}</b></div>
+    <label class="lbl">Số đang có trong kho</label><input class="in" id="seQty" inputmode="numeric" value="${it.qty}" style="font-size:20px;margin-bottom:8px">
+    <label class="lbl">Ghi chú (không bắt buộc)</label><input class="in" id="seNote" placeholder="vd: kiểm kho" style="margin-bottom:8px">
+    <small class="mini" style="display:block">Hàng hoàn, đơn hủy, nhập thêm thì dùng nút <b>↩️ Cộng kho</b> cho dễ theo dõi.</small>
+    <div class="row" style="margin-top:12px">${isEditor() ? '<button class="btn" id="seDel" style="color:var(--red)">Xóa SKU</button>' : ''}<button class="btn" id="seNo">Thôi</button><button class="btn pri" id="seOk">Lưu</button></div>`);
+  const qi = $('#seQty');
+  setTimeout(() => { qi.focus(); qi.select(); }, 50);
+  $('#seNo').onclick = closeSheet;
+  $('#seOk').onclick = async () => {
+    if (qi.value.trim() === '') { toast('Gõ số tồn.'); return; }
     $$('#sheet .btn').forEach(b => b.disabled = true);
-    try {
-      await api('setStockQty', { code: cur.code, qty });
-      toast(qty ? `✅ ${cur.code}: tồn ${fmtNum(qty)}` : `Đã bỏ ${cur.code} khỏi tồn kho`);
-      await loadMoney(true);
-      if (more) stockForm(''); else closeSheet();
-    } catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
+    try { await api('setStockQty', { sku: it.sku, qty: Math.round(parseNum(qi.value)), note: $('#seNote').value.trim() }); toast('✅ Đã lưu ' + it.sku); closeSheet(); await loadMoney(true); }
+    catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
   };
-  $('#skOk').onclick = () => save(false);
-  const mo = $('#skMore'); if (mo) mo.onclick = () => save(true);
-  setTimeout(() => (code ? qi : ci).focus(), 50);
+  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#seOk').click(); } };
+  const del = $('#seDel');
+  if (del) del.onclick = async () => {
+    if (!confirm('Xóa SKU ' + it.sku + ' khỏi kho?')) return;
+    try { await api('removeStockSku', { sku: it.sku }); toast('Đã xóa ' + it.sku); closeSheet(); await loadMoney(true); } catch (e) { toast(e.message); }
+  };
+}
+
+/** Ô chọn SKU có gợi ý (tìm theo SKU, màu, size, tên). */
+function skuSearch(q) {
+  const nq = norm(q);
+  const all = S.money?.stockItems || [];
+  if (!nq) return [];
+  const words = nq.split(/[\s,.\-]+/).filter(Boolean);
+  return all.filter(r => {
+    const hay = norm(r.sku + ' ' + r.key + ' ' + r.variant + ' ' + r.name).replace(/[,.\-]/g, ' ');
+    return norm(r.key).includes(nq.replace(/\s+/g, '').toUpperCase().toLowerCase()) || words.every(w => hay.includes(w));
+  }).slice(0, 8);
+}
+
+/** Cộng kho: hàng hoàn / đơn hủy về / nhập hàng mới. Nhiều SKU một lần. */
+function stockInForm() {
+  const F = { reason: S.lastInReason || 'Hàng hoàn', lines: [{ sku: '', qty: 1 }] };
+  const draw = () => {
+    openSheet(`<h2>↩️ Cộng kho</h2>
+      <div class="seg" style="margin-bottom:10px">${['Hàng hoàn', 'Đơn hủy', 'Nhập hàng'].map(r => `<button data-rs="${r}" class="${F.reason === r ? 'on' : ''}">${r}</button>`).join('')}</div>
+      ${F.lines.map((l, i) => `<div style="margin-bottom:8px"><div class="row" style="gap:6px;align-items:center">
+          <input class="in" data-ls="${i}" placeholder="Gõ SKU / màu / size" value="${esc(l.sku)}" autocomplete="off" style="flex:3">
+          <input class="in" data-lq="${i}" inputmode="numeric" value="${l.qty}" style="flex:1;text-align:center;font-size:18px">
+          ${F.lines.length > 1 ? `<button class="btn sm" data-lx="${i}">✕</button>` : ''}</div><div data-lsg="${i}"></div></div>`).join('')}
+      <button class="btn sm" id="ciMore" style="width:100%;margin-bottom:8px">＋ Thêm SKU khác</button>
+      <label class="lbl">Ghi chú (mã đơn, lý do…)</label><input class="in" id="ciNote" value="${esc(F.note || '')}" style="margin-bottom:8px">
+      <div class="row" style="margin-top:10px"><button class="btn" id="ciNo">Thôi</button><button class="btn pri" id="ciOk">Cộng vào kho</button></div>`);
+    $$('[data-rs]').forEach(b => b.onclick = () => { F.reason = b.dataset.rs; F.note = $('#ciNote').value; draw(); });
+    $$('[data-ls]').forEach(inp => {
+      const i = +inp.dataset.ls;
+      inp.oninput = () => {
+        F.lines[i].sku = inp.value; F.lines[i].ok = false;
+        const r = skuSearch(inp.value);
+        $(`[data-lsg="${i}"]`).innerHTML = r.length ? `<div class="sugg">${r.map(x => `<button type="button" class="si" data-pk="${esc(x.key)}" data-i="${i}" style="display:block;width:100%;text-align:left;padding:6px;border:0;background:none">
+            <b>${esc(x.sku)}</b> · ${esc(skuVariant(x))} <small class="mini">(tồn ${fmtNum(x.qty)})</small></button>`).join('')}</div>`
+          : (inp.value.trim() ? '<div class="mini" style="color:var(--red)">Không có SKU này trong kho.</div>' : '');
+        $$(`[data-lsg="${i}"] [data-pk]`).forEach(b => b.onclick = () => {
+          const x = S.money.stockItems.find(y => y.key === b.dataset.pk);
+          F.lines[i].sku = x.sku; F.lines[i].ok = true; F.note = $('#ciNote').value; draw();
+          const nq = $(`[data-lq="${i}"]`); if (nq) { nq.focus(); nq.select(); }
+        });
+      };
+    });
+    $$('[data-lq]').forEach(inp => inp.oninput = () => { F.lines[+inp.dataset.lq].qty = inp.value; });
+    $$('[data-lx]').forEach(b => b.onclick = () => { F.lines.splice(+b.dataset.lx, 1); F.note = $('#ciNote').value; draw(); });
+    $('#ciMore').onclick = () => { F.lines.push({ sku: '', qty: 1 }); F.note = $('#ciNote').value; draw(); $(`[data-ls="${F.lines.length - 1}"]`).focus(); };
+    $('#ciNo').onclick = closeSheet;
+    $('#ciOk').onclick = async () => {
+      const items = S.money.stockItems || [];
+      const lines = F.lines.filter(l => String(l.sku).trim()).map(l => {
+        const k = items.find(x => x.sku === l.sku || norm(x.key) === norm(String(l.sku).replace(/\s+/g, '')));
+        return { sku: k ? k.sku : l.sku, qty: Math.round(parseNum(l.qty)), found: !!k };
+      });
+      if (!lines.length) { toast('Chọn SKU.'); return; }
+      const bad = lines.find(l => !l.found); if (bad) { toast('Không có SKU ' + bad.sku + ' trong kho – chọn trong danh sách gợi ý.'); return; }
+      if (lines.some(l => !(l.qty > 0))) { toast('Gõ số lượng lớn hơn 0.'); return; }
+      $$('#sheet .btn').forEach(b => b.disabled = true);
+      try {
+        await api('stockIn', { reason: F.reason, note: $('#ciNote').value.trim(), lines: lines.map(l => ({ sku: l.sku, qty: l.qty })) });
+        S.lastInReason = F.reason;
+        toast(`✅ ${F.reason}: đã cộng ${lines.reduce((a, l) => a + l.qty, 0)} cái vào kho`);
+        closeSheet(); await loadMoney(true);
+      } catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
+    };
+  };
+  draw();
+  setTimeout(() => $('[data-ls="0"]')?.focus(), 50);
+}
+
+/** Thêm SKU mới bằng tay (khi chưa từng bán trên ShipXanh). */
+function addSkuForm() {
+  openSheet(`<h2>＋ Thêm SKU</h2>
+    <label class="lbl">SKU (giống trên TikTok/ShipXanh, vd AG 23-DEN.M)</label><input class="in" id="asSku" autocomplete="off" style="margin-bottom:8px">
+    <label class="lbl">Màu, size</label><input class="in" id="asVar" placeholder="vd: Đen, M" style="margin-bottom:8px">
+    <label class="lbl">Số đang tồn</label><input class="in" id="asQty" inputmode="numeric" value="0" style="margin-bottom:8px;font-size:18px">
+    <div class="row" style="margin-top:10px"><button class="btn" id="asNo">Thôi</button><button class="btn pri" id="asOk">Lưu</button></div>`);
+  setTimeout(() => $('#asSku').focus(), 50);
+  $('#asNo').onclick = closeSheet;
+  $('#asOk').onclick = async () => {
+    const sku = $('#asSku').value.trim();
+    if (!sku) { toast('Gõ SKU.'); return; }
+    $$('#sheet .btn').forEach(b => b.disabled = true);
+    try { await api('addStockSku', { sku, variant: $('#asVar').value.trim(), qty: Math.round(parseNum($('#asQty').value)) }); toast('✅ Đã thêm ' + sku); closeSheet(); await loadMoney(true); }
+    catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
+  };
 }
 
 /* ---- Tab con: Cắt hàng (nhập phụ kiện ở các nhà, trả tiền, đang nợ bao nhiêu) ---- */
