@@ -201,6 +201,12 @@
   .mshop h3 { margin: 0 0 4px; font-size: 18px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .mshop small, .mbank small { color: var(--muted); font-size: 12.5px; }
   .mshop.old small.at { color: var(--amber); font-weight: 600; }
+  .tick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .tick input { width: 24px; height: 24px; accent-color: var(--teal); flex: 0 0 auto; margin: 0; }
+  .tick b { font-size: 16px; }
+  .tick span { margin-left: auto; font-size: 13px; color: var(--muted); }
+  .bigdebt .tick span { margin-left: 0; }
+  .mbank.off { opacity: .75; }
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--pri-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
   .gtabs { display: flex; gap: 4px; background: #e6e9f0; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
@@ -386,7 +392,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-16c';
+const BUILD = '2026-12-16d';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1291,18 +1297,30 @@ const agoText = ms => {
 };
 function renderMoney() {
   const d = S.money; if (!d) return;
+  const tab = S.moneyTab || 'tong';
+  const spends = d.spends || [];
+  const spendSum = spends.reduce((a, s) => a + s.amount, 0);
+  let h = `<div class="seg" style="margin:0 0 12px"><button data-mtab="tong" class="${tab === 'tong' ? 'on' : ''}">💰 Tổng tiền</button>
+    <button data-mtab="chi" class="${tab === 'chi' ? 'on' : ''}">💸 Chi tiêu (${fmtMoney(spendSum)})</button></div>`;
+  if (tab === 'chi') { renderSpends(h); return; }
   const shops = d.shops || [];
   const bank = d.bank ? d.bank.amount : 0;
+  const stock = d.stock ? d.stock.amount : 0;
+  const inc = d.inc || {};
   const shopSum = shops.reduce((a, s) => a + s.available + s.settle, 0);
   const shipSum = shops.reduce((a, s) => a + s.pendingShip, 0);
-  const have = shopSum + bank;
+  const cash = shopSum + bank;
+  const have = cash + (inc.stock ? stock : 0) + (inc.spend ? spendSum : 0);
   const diff = have - d.debt;
   const diffSafe = diff - shipSum;
   const vpsAlive = d.lastPoll && Date.now() - d.lastPoll < 3 * 60000;
-  let h = `<div class="card bigdebt ${diff >= 0 ? 'plus' : ''}">
+  const parts = ['Tiền đang có ' + fmtMoney(cash)];
+  if (inc.stock) parts.push('Hàng tồn ' + fmtMoney(stock));
+  if (inc.spend) parts.push('Chi tiêu ' + fmtMoney(spendSum));
+  h += `<div class="card bigdebt ${diff >= 0 ? 'plus' : ''}">
       <span>${diff >= 0 ? 'Trả hết nợ xưởng vẫn còn dư' : 'Trả hết nợ xưởng còn thiếu'}</span>
       <b>${fmtMoney(Math.abs(diff))}</b>
-      <span class="sub">Tiền đang có ${fmtMoney(have)} − Nợ xưởng ${fmtMoney(d.debt)}</span></div>`;
+      <span class="sub">Nợ xưởng ${fmtMoney(d.debt)} − ${parts.join(' − ')}</span></div>`;
   if (shipSum > 0) h += `<div class="note w" style="margin:0 0 10px">Trong tiền shop có <b>${fmtMoney(shipSum)}</b> của đơn <b>đang chờ giao</b>, có thể bị hoàn.
       Không tính khoản này thì ${diffSafe >= 0 ? 'còn dư' : 'còn thiếu'} <b>${fmtMoney(Math.abs(diffSafe))}</b>.</div>`;
 
@@ -1320,6 +1338,20 @@ function renderMoney() {
         <button class="btn pri" id="bankSave" style="flex:0 0 auto">Lưu</button></div>
       <small>${d.bank ? 'Ghi lúc ' + esc(d.bank.at) + ' (' + agoText(d.bank.atMs) + ')' : 'Chưa điền.'}</small></div>`;
 
+  // Tiền hàng tồn (có dấu tích)
+  h += `<div class="card mbank${inc.stock ? '' : ' off'}">
+      <label class="tick"><input type="checkbox" id="incStock" ${inc.stock ? 'checked' : ''}><b>📦 Tiền hàng tồn</b><span>${inc.stock ? 'đang tính vào' : 'không tính'}</span></label>
+      <div class="row" style="margin-top:8px;align-items:center">
+        <input class="in" id="stockIn" inputmode="numeric" placeholder="Gõ số tiền hàng tồn" value="${d.stock ? moneyIn(stock) : ''}" style="flex:1;font-size:18px">
+        <button class="btn pri" id="stockSave" style="flex:0 0 auto">Lưu</button></div>
+      <small>${d.stock ? 'Ghi lúc ' + esc(d.stock.at) + ' (' + agoText(d.stock.atMs) + ')' : 'Chưa điền.'}</small></div>`;
+
+  // Tiền chi tiêu (có dấu tích) – chi tiết ở tab Chi tiêu
+  h += `<div class="card mbank${inc.spend ? '' : ' off'}">
+      <label class="tick"><input type="checkbox" id="incSpend" ${inc.spend ? 'checked' : ''}><b>💸 Tiền chi tiêu</b><span>${inc.spend ? 'đang tính vào' : 'không tính'}</span></label>
+      <div class="mrow tot" style="margin-top:6px"><span>${spends.length} khoản chi</span><b>${fmtMoney(spendSum)}</b></div>
+      <button class="btn sm" id="goSpend" style="width:100%;margin-top:6px">Xem / ＋ Thêm chi tiêu</button></div>`;
+
   // Từng shop
   h += shops.length ? shops.map(s => {
       const old = !s.atMs || Date.now() - s.atMs > 6 * 3600000;
@@ -1336,7 +1368,9 @@ function renderMoney() {
   h += `<div class="card" style="margin-top:12px">
       <div class="mrow"><span>Tiền các shop (${shops.length})</span><b>${fmtMoney(shopSum)}</b></div>
       <div class="mrow"><span>Tiền tài khoản</span><b>${fmtMoney(bank)}</b></div>
-      <div class="mrow tot"><span>Tổng tiền đang có</span><b>${fmtMoney(have)}</b></div>
+      <div class="mrow"><span>Tiền hàng tồn ${inc.stock ? '' : '<small>(không tính)</small>'}</span><b style="${inc.stock ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(stock)}</b></div>
+      <div class="mrow"><span>Tiền chi tiêu ${inc.spend ? '' : '<small>(không tính)</small>'}</span><b style="${inc.spend ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(spendSum)}</b></div>
+      <div class="mrow tot"><span>Cộng các khoản được tính</span><b>${fmtMoney(have)}</b></div>
       <div class="mrow"><span>Tổng nợ các xưởng (Sổ nợ)</span><b style="color:var(--red)">${fmtMoney(d.debt)}</b></div>
       <div class="mrow tot"><span>${diff >= 0 ? 'Còn dư' : 'Còn thiếu'}</span><b style="color:${diff >= 0 ? 'var(--teal)' : 'var(--red)'}">${fmtMoney(Math.abs(diff))}</b></div></div>`;
   if (d.key) h += `<div class="card"><b>🔑 Mã tiện ích TikTok</b> <small class="mini">(chỉ người được sửa phiếu cũ thấy)</small>
@@ -1353,11 +1387,92 @@ function renderMoney() {
     try { await api('setMoney', { bank: n }); toast('✅ Đã lưu tiền tài khoản ' + fmtMoney(n)); await loadMoney(true); }
     catch (e) { toast(e.message); $('#bankSave').disabled = false; }
   };
+  const si = $('#stockIn');
+  si.oninput = () => { const n = parseMoney(si.value); si.value = n ? fmtNum(n) : ''; };
+  $('#stockSave').onclick = async () => {
+    const n = parseMoney(si.value);
+    $('#stockSave').disabled = true;
+    try { await api('setMoney', { stock: n }); toast('✅ Đã lưu tiền hàng tồn ' + fmtMoney(n)); await loadMoney(true); }
+    catch (e) { toast(e.message); $('#stockSave').disabled = false; }
+  };
+  const setInc = async (k, v) => {
+    d.inc = Object.assign({}, d.inc, { [k]: v }); renderMoney();   // đổi ngay trên màn hình
+    try { const r = await api('setMoneyInc', { [k]: v }); d.inc = r.inc; renderMoney(); }
+    catch (e) { toast(e.message); loadMoney(true); }
+  };
+  $('#incStock').onchange = e => setInc('stock', e.target.checked);
+  $('#incSpend').onchange = e => setInc('spend', e.target.checked);
+  $('#goSpend').onclick = () => { S.moneyTab = 'chi'; renderMoney(); window.scrollTo(0, 0); };
+  $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
   $('#tkBtn').onclick = requestTiktok;
   $$('[data-medit]').forEach(b => b.onclick = () => editShopMoney(shops.find(s => s.name === b.dataset.medit)));
   $('#mAdd').onclick = () => editShopMoney(null);
   const kc = $('#tkKeyCopy');
   if (kc) kc.onclick = async () => { try { await navigator.clipboard.writeText(d.key); toast('Đã sao chép mã.'); } catch (e) { $('#tkKey').select(); } };
+}
+
+/* ---- Tab con: Chi tiêu (nhiều khoản, cộng thành tổng) ---- */
+function renderSpends(head) {
+  const d = S.money;
+  const spends = d.spends || [];
+  const sum = spends.reduce((a, s) => a + s.amount, 0);
+  const inc = d.inc || {};
+  // Gộp theo tên khoản chi để thấy chi nhiều nhất vào đâu
+  const byName = {};
+  spends.forEach(s => { const k = s.name.trim(); byName[k] = (byName[k] || 0) + s.amount; });
+  const top = Object.entries(byName).sort((a, b) => b[1] - a[1]);
+  let h = head + `<div class="card bigdebt"><span>Tổng chi tiêu (${spends.length} khoản)</span><b>${fmtMoney(sum)}</b>
+      <label class="tick" style="justify-content:center;margin-top:6px"><input type="checkbox" id="incSpend2" ${inc.spend ? 'checked' : ''}>
+      <span>${inc.spend ? 'Đang tính vào trang Tổng tiền' : 'Không tính vào trang Tổng tiền'}</span></label></div>
+    <button class="btn pri" id="spAdd" style="width:100%;font-size:17px;padding:14px;margin-bottom:12px">＋ Thêm chi tiêu</button>`;
+  if (top.length > 1) h += `<div class="card"><b>Theo khoản</b>${top.map(([n, v]) => `<div class="mrow"><span>${esc(n)}</span><b>${fmtMoney(v)}</b></div>`).join('')}</div>`;
+  h += spends.length ? `<div class="card">${spends.map(s => `<div class="mrow" style="align-items:center">
+        <span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(s.name)}</b><br><small style="color:var(--muted)">${fmtDate(s.date)}${s.note ? ' · ' + esc(s.note) : ''}${s.user ? ' · ' + esc(s.user) : ''}</small></span>
+        <b>${fmtMoney(s.amount)}</b><button class="btn sm red" data-spdel="${esc(s.id)}" title="Xóa" style="flex:0 0 auto">✕</button></div>`).join('')}</div>`
+    : '<div class="empty">Chưa có khoản chi nào. Bấm <b>＋ Thêm chi tiêu</b>.</div>';
+  $('#tienBody').innerHTML = h;
+  $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
+  $('#incSpend2').onchange = async e => {
+    const v = e.target.checked; d.inc = Object.assign({}, d.inc, { spend: v }); renderMoney();
+    try { const r = await api('setMoneyInc', { spend: v }); d.inc = r.inc; renderMoney(); } catch (er) { toast(er.message); loadMoney(true); }
+  };
+  $('#spAdd').onclick = addSpendForm;
+  $$('[data-spdel]').forEach(b => b.onclick = async () => {
+    const s = spends.find(x => x.id === b.dataset.spdel); if (!s) return;
+    if (!await confirmBox('Xóa khoản chi?', `${s.name}: ${fmtMoney(s.amount)} (${fmtDate(s.date)})`, 'Xóa', true)) return;
+    try { await api('removeSpend', { id: s.id }); toast('Đã xóa ' + s.name); loadMoney(true); } catch (e) { toast(e.message); }
+  });
+}
+
+function addSpendForm() {
+  const names = [...new Set((S.money?.spends || []).map(s => s.name))].slice(0, 30);
+  openSheet(`<h2>＋ Thêm chi tiêu</h2>
+    <label class="lbl">Khoản chi (vd: Tiền nhà, Ship, Quảng cáo, Lương…)</label>
+    <input class="in" id="spName" list="spNames" style="margin-bottom:8px" autocomplete="off">
+    <datalist id="spNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <label class="lbl">Số tiền</label><input class="in" id="spAmt" inputmode="numeric" style="margin-bottom:8px;font-size:18px">
+    <label class="lbl">Ngày</label><input class="in" type="date" id="spDate" value="${todayStr()}" style="margin-bottom:8px">
+    <label class="lbl">Ghi chú (không bắt buộc)</label><input class="in" id="spNote" style="margin-bottom:8px">
+    <div class="row" style="margin-top:10px"><button class="btn" id="spNo">Thôi</button>
+      <button class="btn" id="spMore">Lưu &amp; thêm tiếp</button><button class="btn pri" id="spOk">Lưu</button></div>`);
+  const amt = $('#spAmt');
+  amt.oninput = () => { const n = parseMoney(amt.value); amt.value = n ? fmtNum(n) : ''; };
+  $('#spNo').onclick = closeSheet;
+  const save = async more => {
+    const body = { name: $('#spName').value.trim(), amount: parseMoney(amt.value), date: $('#spDate').value, note: $('#spNote').value.trim() };
+    if (!body.name) { toast('Gõ tên khoản chi.'); return; }
+    if (!body.amount) { toast('Gõ số tiền.'); return; }
+    $('#spOk').disabled = $('#spMore').disabled = true;
+    try {
+      await api('addSpend', body);
+      toast('✅ Đã thêm ' + body.name + ' ' + fmtMoney(body.amount));
+      await loadMoney(true);
+      if (more) addSpendForm(); else closeSheet();
+    } catch (e) { toast(e.message); $('#spOk').disabled = $('#spMore').disabled = false; }
+  };
+  $('#spOk').onclick = () => save(false);
+  $('#spMore').onclick = () => save(true);
+  setTimeout(() => $('#spName')?.focus(), 50);
 }
 
 async function requestTiktok() {
