@@ -207,6 +207,8 @@
   .tick span { margin-left: auto; font-size: 13px; color: var(--muted); }
   .bigdebt .tick span { margin-left: 0; }
   .mbank.off { opacity: .75; }
+  .mtabs button { padding: 8px 4px; font-size: 14px; line-height: 1.25; }
+  .mtabs button small { display: block; font-size: 11.5px; font-weight: 500; }
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--pri-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
   .gtabs { display: flex; gap: 4px; background: #e6e9f0; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
@@ -392,7 +394,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-16d';
+const BUILD = '2026-12-16e';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1300,9 +1302,12 @@ function renderMoney() {
   const tab = S.moneyTab || 'tong';
   const spends = d.spends || [];
   const spendSum = spends.reduce((a, s) => a + s.amount, 0);
-  let h = `<div class="seg" style="margin:0 0 12px"><button data-mtab="tong" class="${tab === 'tong' ? 'on' : ''}">💰 Tổng tiền</button>
-    <button data-mtab="chi" class="${tab === 'chi' ? 'on' : ''}">💸 Chi tiêu (${fmtMoney(spendSum)})</button></div>`;
+  const cut = cutSummary(d.cuts || []);
+  let h = `<div class="seg mtabs" style="margin:0 0 12px"><button data-mtab="tong" class="${tab === 'tong' ? 'on' : ''}">💰 Tổng tiền</button>
+    <button data-mtab="chi" class="${tab === 'chi' ? 'on' : ''}">💸 Chi tiêu<small>${fmtMoney(spendSum)}</small></button>
+    <button data-mtab="cat" class="${tab === 'cat' ? 'on' : ''}">✂️ Cắt hàng<small>nợ ${fmtMoney(cut.total)}</small></button></div>`;
   if (tab === 'chi') { renderSpends(h); return; }
+  if (tab === 'cat') { renderCuts(h, cut); return; }
   const shops = d.shops || [];
   const bank = d.bank ? d.bank.amount : 0;
   const stock = d.stock ? d.stock.amount : 0;
@@ -1311,16 +1316,17 @@ function renderMoney() {
   const shipSum = shops.reduce((a, s) => a + s.pendingShip, 0);
   const cash = shopSum + bank;
   const have = cash + (inc.stock ? stock : 0) + (inc.spend ? spendSum : 0);
-  const diff = have - d.debt;
+  const owe = d.debt + (inc.cut ? cut.total : 0);
+  const diff = have - owe;
   const diffSafe = diff - shipSum;
   const vpsAlive = d.lastPoll && Date.now() - d.lastPoll < 3 * 60000;
   const parts = ['Tiền đang có ' + fmtMoney(cash)];
   if (inc.stock) parts.push('Hàng tồn ' + fmtMoney(stock));
   if (inc.spend) parts.push('Chi tiêu ' + fmtMoney(spendSum));
   h += `<div class="card bigdebt ${diff >= 0 ? 'plus' : ''}">
-      <span>${diff >= 0 ? 'Trả hết nợ xưởng vẫn còn dư' : 'Trả hết nợ xưởng còn thiếu'}</span>
+      <span>${diff >= 0 ? 'Trả hết nợ vẫn còn dư' : 'Trả hết nợ còn thiếu'}</span>
       <b>${fmtMoney(Math.abs(diff))}</b>
-      <span class="sub">Nợ xưởng ${fmtMoney(d.debt)} − ${parts.join(' − ')}</span></div>`;
+      <span class="sub">Nợ xưởng ${fmtMoney(d.debt)}${inc.cut ? ' + Nợ cắt hàng ' + fmtMoney(cut.total) : ''} − ${parts.join(' − ')}</span></div>`;
   if (shipSum > 0) h += `<div class="note w" style="margin:0 0 10px">Trong tiền shop có <b>${fmtMoney(shipSum)}</b> của đơn <b>đang chờ giao</b>, có thể bị hoàn.
       Không tính khoản này thì ${diffSafe >= 0 ? 'còn dư' : 'còn thiếu'} <b>${fmtMoney(Math.abs(diffSafe))}</b>.</div>`;
 
@@ -1352,6 +1358,12 @@ function renderMoney() {
       <div class="mrow tot" style="margin-top:6px"><span>${spends.length} khoản chi</span><b>${fmtMoney(spendSum)}</b></div>
       <button class="btn sm" id="goSpend" style="width:100%;margin-top:6px">Xem / ＋ Thêm chi tiêu</button></div>`;
 
+  // Nợ cắt hàng (phụ kiện) – có dấu tích, cộng vào phần nợ
+  h += `<div class="card mbank${inc.cut ? '' : ' off'}">
+      <label class="tick"><input type="checkbox" id="incCut" ${inc.cut ? 'checked' : ''}><b>✂️ Nợ cắt hàng (phụ kiện)</b><span>${inc.cut ? 'đang tính vào nợ' : 'không tính'}</span></label>
+      <div class="mrow tot" style="margin-top:6px"><span>Đang nợ ${cut.owing} nhà</span><b style="color:var(--red)">${fmtMoney(cut.total)}</b></div>
+      <button class="btn sm" id="goCut" style="width:100%;margin-top:6px">Xem / ＋ Ghi nhập phụ kiện</button></div>`;
+
   // Từng shop
   h += shops.length ? shops.map(s => {
       const old = !s.atMs || Date.now() - s.atMs > 6 * 3600000;
@@ -1372,6 +1384,8 @@ function renderMoney() {
       <div class="mrow"><span>Tiền chi tiêu ${inc.spend ? '' : '<small>(không tính)</small>'}</span><b style="${inc.spend ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(spendSum)}</b></div>
       <div class="mrow tot"><span>Cộng các khoản được tính</span><b>${fmtMoney(have)}</b></div>
       <div class="mrow"><span>Tổng nợ các xưởng (Sổ nợ)</span><b style="color:var(--red)">${fmtMoney(d.debt)}</b></div>
+      <div class="mrow"><span>Nợ cắt hàng ${inc.cut ? '' : '<small>(không tính)</small>'}</span><b style="${inc.cut ? 'color:var(--red)' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(cut.total)}</b></div>
+      <div class="mrow tot"><span>Tổng nợ được tính</span><b style="color:var(--red)">${fmtMoney(owe)}</b></div>
       <div class="mrow tot"><span>${diff >= 0 ? 'Còn dư' : 'Còn thiếu'}</span><b style="color:${diff >= 0 ? 'var(--teal)' : 'var(--red)'}">${fmtMoney(Math.abs(diff))}</b></div></div>`;
   if (d.key) h += `<div class="card"><b>🔑 Mã tiện ích TikTok</b> <small class="mini">(chỉ người được sửa phiếu cũ thấy)</small>
       <div class="row" style="margin-top:6px"><input class="in" readonly value="${esc(d.key)}" id="tkKey" style="flex:1;font-size:13px">
@@ -1402,7 +1416,9 @@ function renderMoney() {
   };
   $('#incStock').onchange = e => setInc('stock', e.target.checked);
   $('#incSpend').onchange = e => setInc('spend', e.target.checked);
+  $('#incCut').onchange = e => setInc('cut', e.target.checked);
   $('#goSpend').onclick = () => { S.moneyTab = 'chi'; renderMoney(); window.scrollTo(0, 0); };
+  $('#goCut').onclick = () => { S.moneyTab = 'cat'; renderMoney(); window.scrollTo(0, 0); };
   $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
   $('#tkBtn').onclick = requestTiktok;
   $$('[data-medit]').forEach(b => b.onclick = () => editShopMoney(shops.find(s => s.name === b.dataset.medit)));
@@ -1473,6 +1489,100 @@ function addSpendForm() {
   $('#spOk').onclick = () => save(false);
   $('#spMore').onclick = () => save(true);
   setTimeout(() => $('#spName')?.focus(), 50);
+}
+
+/* ---- Tab con: Cắt hàng (nhập phụ kiện ở các nhà, trả tiền, đang nợ bao nhiêu) ---- */
+function cutSummary(cuts) {
+  const m = {};
+  cuts.forEach(c => {
+    const k = c.nha.trim();
+    const x = m[k] || (m[k] = { nha: k, nhap: 0, tra: 0, last: '' });
+    if (c.kind === 'tra') x.tra += c.amount; else x.nhap += c.amount;
+    if (c.date > x.last) x.last = c.date;
+  });
+  const list = Object.values(m).map(x => Object.assign(x, { bal: x.nhap - x.tra })).sort((a, b) => b.bal - a.bal);
+  return { list, total: list.reduce((a, x) => a + Math.max(0, x.bal), 0), owing: list.filter(x => x.bal > 0).length };
+}
+
+function renderCuts(head, cut) {
+  const d = S.money;
+  const cuts = d.cuts || [];
+  const inc = d.inc || {};
+  const f = S.cutNha || '';
+  let h = head + `<div class="card bigdebt"><span>Đang nợ các nhà phụ kiện (${cut.owing} nhà)</span><b>${fmtMoney(cut.total)}</b>
+      <label class="tick" style="justify-content:center;margin-top:6px"><input type="checkbox" id="incCut2" ${inc.cut ? 'checked' : ''}>
+      <span>${inc.cut ? 'Đang tính vào nợ ở trang Tổng tiền' : 'Không tính vào trang Tổng tiền'}</span></label></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn pri" id="ctNhap" style="flex:1;font-size:16px;padding:13px">＋ Ghi nhập phụ kiện</button>
+      <button class="btn" id="ctTra" style="flex:1;font-size:16px;padding:13px">💵 Ghi trả tiền</button></div>`;
+  h += cut.list.length ? `<div class="card"><b>Từng nhà</b> <small class="mini">(bấm để xem riêng nhà đó)</small>${cut.list.map(x => `
+      <div class="mrow" data-ctnha="${esc(x.nha)}" style="cursor:pointer;align-items:center;${f === x.nha ? 'background:var(--pri-l);border-radius:8px;padding:5px 6px' : ''}">
+        <span style="color:var(--ink)"><b>${esc(x.nha)}</b><br><small style="color:var(--muted)">Nhập ${fmtMoney(x.nhap)} · Trả ${fmtMoney(x.tra)}</small></span>
+        <b style="color:${x.bal > 0 ? 'var(--red)' : 'var(--muted)'}">${x.bal > 0 ? fmtMoney(x.bal) : x.bal < 0 ? 'Trả dư ' + fmtMoney(-x.bal) : '✅ Hết nợ'}</b></div>`).join('')}</div>` : '';
+  const shown = cuts.filter(c => !f || c.nha === f);
+  if (f) h += `<button class="btn sm" id="ctAll" style="width:100%;margin-bottom:10px">‹ Xem tất cả các nhà</button>`;
+  h += shown.length ? `<div class="card">${shown.map(c => `<div class="mrow" style="align-items:center">
+        <span style="flex:1;min-width:0;color:var(--ink)"><b>${c.kind === 'tra' ? '💵 Trả' : '📦 Nhập'} · ${esc(c.nha)}</b><br>
+        <small style="color:var(--muted)">${fmtDate(c.date)}${c.content ? ' · ' + esc(c.content) : ''}${c.user ? ' · ' + esc(c.user) : ''}</small></span>
+        <b style="color:${c.kind === 'tra' ? 'var(--teal)' : 'var(--ink)'}">${c.kind === 'tra' ? '−' : '+'}${fmtMoney(c.amount)}</b>
+        <button class="btn sm red" data-ctdel="${esc(c.id)}" title="Xóa" style="flex:0 0 auto">✕</button></div>`).join('')}</div>`
+    : '<div class="empty">Chưa ghi gì. Bấm <b>＋ Ghi nhập phụ kiện</b> mỗi lần nhập hàng ở một nhà, <b>💵 Ghi trả tiền</b> khi trả cho nhà đó.</div>';
+  $('#tienBody').innerHTML = h;
+  $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
+  $('#incCut2').onchange = async e => {
+    const v = e.target.checked; d.inc = Object.assign({}, d.inc, { cut: v }); renderMoney();
+    try { const r = await api('setMoneyInc', { cut: v }); d.inc = r.inc; renderMoney(); } catch (er) { toast(er.message); loadMoney(true); }
+  };
+  $('#ctNhap').onclick = () => addCutForm('nhap', f);
+  $('#ctTra').onclick = () => addCutForm('tra', f);
+  const all = $('#ctAll'); if (all) all.onclick = () => { S.cutNha = ''; renderMoney(); };
+  $$('[data-ctnha]').forEach(r => r.onclick = () => { S.cutNha = S.cutNha === r.dataset.ctnha ? '' : r.dataset.ctnha; renderMoney(); });
+  $$('[data-ctdel]').forEach(b => b.onclick = async () => {
+    const c = cuts.find(x => x.id === b.dataset.ctdel); if (!c) return;
+    if (!await confirmBox('Xóa dòng này?', `${c.kind === 'tra' ? 'Trả' : 'Nhập'} ${c.nha}: ${fmtMoney(c.amount)} (${fmtDate(c.date)})`, 'Xóa', true)) return;
+    try { await api('removeCut', { id: c.id }); toast('Đã xóa'); loadMoney(true); } catch (e) { toast(e.message); }
+  });
+}
+
+function addCutForm(kind, nha) {
+  const cut = cutSummary(S.money?.cuts || []);
+  const names = cut.list.map(x => x.nha);
+  const isPay = kind === 'tra';
+  openSheet(`<h2>${isPay ? '💵 Ghi trả tiền nhà phụ kiện' : '＋ Ghi nhập phụ kiện'}</h2>
+    <label class="lbl">Nhà (nơi nhập phụ kiện)</label>
+    <input class="in" id="ctNha" list="ctNhas" value="${esc(nha || '')}" style="margin-bottom:4px" autocomplete="off">
+    <datalist id="ctNhas">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <small class="mini" id="ctBal" style="display:block;margin-bottom:8px"></small>
+    ${isPay ? '' : '<label class="lbl">Nội dung (vd: cúc, khóa kéo, mác, chỉ…)</label><input class="in" id="ctNd" style="margin-bottom:8px">'}
+    <label class="lbl">${isPay ? 'Số tiền trả' : 'Tiền phụ kiện'}</label><input class="in" id="ctAmt" inputmode="numeric" style="margin-bottom:8px;font-size:18px">
+    ${isPay ? '<label class="lbl">Ghi chú (không bắt buộc)</label><input class="in" id="ctNd" style="margin-bottom:8px">' : ''}
+    <label class="lbl">Ngày</label><input class="in" type="date" id="ctDate" value="${todayStr()}" style="margin-bottom:8px">
+    <div class="row" style="margin-top:10px"><button class="btn" id="ctNo">Thôi</button>
+      ${isPay ? '' : '<button class="btn" id="ctMore">Lưu &amp; thêm tiếp</button>'}<button class="btn pri" id="ctOk">Lưu</button></div>`);
+  const amt = $('#ctAmt'), ni = $('#ctNha');
+  amt.oninput = () => { const n = parseMoney(amt.value); amt.value = n ? fmtNum(n) : ''; };
+  const showBal = () => {
+    const x = cut.list.find(y => y.nha === ni.value.trim());
+    $('#ctBal').textContent = x ? `Đang nợ ${x.nha}: ${fmtMoney(Math.max(0, x.bal))}` : (ni.value.trim() ? 'Nhà mới' : '');
+    amt.placeholder = isPay && x && x.bal > 0 ? 'Để trống = trả hết ' + fmtNum(x.bal) : '';
+  };
+  ni.oninput = showBal; showBal();
+  $('#ctNo').onclick = closeSheet;
+  const save = async more => {
+    const body = { kind, nha: ni.value.trim(), amount: parseMoney(amt.value), content: $('#ctNd').value.trim(), date: $('#ctDate').value };
+    if (!body.nha) { toast('Gõ tên nhà.'); return; }
+    if (isPay && !body.amount) { const x = cut.list.find(y => y.nha === body.nha); if (x && x.bal > 0) body.amount = x.bal; }
+    if (!body.amount) { toast('Gõ số tiền.'); return; }
+    $$('#sheet .btn').forEach(b => b.disabled = true);
+    try {
+      await api('addCut', body);
+      toast(`✅ Đã ghi ${isPay ? 'trả' : 'nhập'} ${body.nha} ${fmtMoney(body.amount)}`);
+      await loadMoney(true);
+      if (more) addCutForm(kind, body.nha); else closeSheet();
+    } catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
+  };
+  $('#ctOk').onclick = () => save(false);
+  const mo = $('#ctMore'); if (mo) mo.onclick = () => save(true);
+  setTimeout(() => (nha ? amt : ni).focus(), 50);
 }
 
 async function requestTiktok() {
