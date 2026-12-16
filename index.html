@@ -207,7 +207,7 @@
   .tick span { margin-left: auto; font-size: 13px; color: var(--muted); }
   .bigdebt .tick span { margin-left: 0; }
   .mbank.off { opacity: .75; }
-  .mtabs button { padding: 8px 4px; font-size: 14px; line-height: 1.25; }
+  .mtabs button { padding: 8px 2px; font-size: 13px; line-height: 1.25; }
   .mtabs button small { display: block; font-size: 11.5px; font-weight: 500; }
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--pri-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
@@ -394,7 +394,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-16e';
+const BUILD = '2026-12-16f';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1303,14 +1303,17 @@ function renderMoney() {
   const spends = d.spends || [];
   const spendSum = spends.reduce((a, s) => a + s.amount, 0);
   const cut = cutSummary(d.cuts || []);
-  let h = `<div class="seg mtabs" style="margin:0 0 12px"><button data-mtab="tong" class="${tab === 'tong' ? 'on' : ''}">💰 Tổng tiền</button>
-    <button data-mtab="chi" class="${tab === 'chi' ? 'on' : ''}">💸 Chi tiêu<small>${fmtMoney(spendSum)}</small></button>
-    <button data-mtab="cat" class="${tab === 'cat' ? 'on' : ''}">✂️ Cắt hàng<small>nợ ${fmtMoney(cut.total)}</small></button></div>`;
+  const sk = stockSummary(d.stockItems || []);
+  let h = `<div class="seg mtabs" style="margin:0 0 12px"><button data-mtab="tong" class="${tab === 'tong' ? 'on' : ''}">💰 Tổng<small>&nbsp;</small></button>
+    <button data-mtab="ton" class="${tab === 'ton' ? 'on' : ''}">📦 Tồn kho<small>${fmtShortM(sk.total)}</small></button>
+    <button data-mtab="chi" class="${tab === 'chi' ? 'on' : ''}">💸 Chi tiêu<small>${fmtShortM(spendSum)}</small></button>
+    <button data-mtab="cat" class="${tab === 'cat' ? 'on' : ''}">✂️ Cắt hàng<small>nợ ${fmtShortM(cut.total)}</small></button></div>`;
   if (tab === 'chi') { renderSpends(h); return; }
   if (tab === 'cat') { renderCuts(h, cut); return; }
+  if (tab === 'ton') { renderStock(h, sk); return; }
   const shops = d.shops || [];
   const bank = d.bank ? d.bank.amount : 0;
-  const stock = d.stock ? d.stock.amount : 0;
+  const stock = sk.total;
   const inc = d.inc || {};
   const shopSum = shops.reduce((a, s) => a + s.available + s.settle, 0);
   const shipSum = shops.reduce((a, s) => a + s.pendingShip, 0);
@@ -1347,10 +1350,9 @@ function renderMoney() {
   // Tiền hàng tồn (có dấu tích)
   h += `<div class="card mbank${inc.stock ? '' : ' off'}">
       <label class="tick"><input type="checkbox" id="incStock" ${inc.stock ? 'checked' : ''}><b>📦 Tiền hàng tồn</b><span>${inc.stock ? 'đang tính vào' : 'không tính'}</span></label>
-      <div class="row" style="margin-top:8px;align-items:center">
-        <input class="in" id="stockIn" inputmode="numeric" placeholder="Gõ số tiền hàng tồn" value="${d.stock ? moneyIn(stock) : ''}" style="flex:1;font-size:18px">
-        <button class="btn pri" id="stockSave" style="flex:0 0 auto">Lưu</button></div>
-      <small>${d.stock ? 'Ghi lúc ' + esc(d.stock.at) + ' (' + agoText(d.stock.atMs) + ')' : 'Chưa điền.'}</small></div>`;
+      <div class="mrow tot" style="margin-top:6px"><span>${sk.codes} mã · ${fmtNum(sk.qty)} cái</span><b>${fmtMoney(stock)}</b></div>
+      ${sk.noPrice ? `<small style="color:var(--amber)">⚠️ ${sk.noPrice} mã chưa có giá chung, chưa được tính tiền.</small>` : ''}
+      <button class="btn sm" id="goStock" style="width:100%;margin-top:6px">Xem / ＋ Nhập mã hàng tồn</button></div>`;
 
   // Tiền chi tiêu (có dấu tích) – chi tiết ở tab Chi tiêu
   h += `<div class="card mbank${inc.spend ? '' : ' off'}">
@@ -1401,14 +1403,7 @@ function renderMoney() {
     try { await api('setMoney', { bank: n }); toast('✅ Đã lưu tiền tài khoản ' + fmtMoney(n)); await loadMoney(true); }
     catch (e) { toast(e.message); $('#bankSave').disabled = false; }
   };
-  const si = $('#stockIn');
-  si.oninput = () => { const n = parseMoney(si.value); si.value = n ? fmtNum(n) : ''; };
-  $('#stockSave').onclick = async () => {
-    const n = parseMoney(si.value);
-    $('#stockSave').disabled = true;
-    try { await api('setMoney', { stock: n }); toast('✅ Đã lưu tiền hàng tồn ' + fmtMoney(n)); await loadMoney(true); }
-    catch (e) { toast(e.message); $('#stockSave').disabled = false; }
-  };
+  $('#goStock').onclick = () => { S.moneyTab = 'ton'; renderMoney(); window.scrollTo(0, 0); };
   const setInc = async (k, v) => {
     d.inc = Object.assign({}, d.inc, { [k]: v }); renderMoney();   // đổi ngay trên màn hình
     try { const r = await api('setMoneyInc', { [k]: v }); d.inc = r.inc; renderMoney(); }
@@ -1489,6 +1484,99 @@ function addSpendForm() {
   $('#spOk').onclick = () => save(false);
   $('#spMore').onclick = () => save(true);
   setTimeout(() => $('#spName')?.focus(), 50);
+}
+
+/* ---- Tab con: Tồn kho (mã hàng + số lượng; tiền = số lượng × Giá chung ở Hàng & giá) ---- */
+const fmtShortM = n => n ? fmtShort(n) : '0đ';
+const stockPrice = code => listPrice(defList(), code);
+function stockSummary(items) {
+  const rows = items.map(it => { const price = stockPrice(it.code); return Object.assign({}, it, { price, value: price * it.qty, p: prodOf(it.code) }); })
+    .sort((a, b) => b.value - a.value || a.code.localeCompare(b.code));
+  return { rows, total: rows.reduce((a, r) => a + r.value, 0), qty: rows.reduce((a, r) => a + r.qty, 0), codes: rows.length, noPrice: rows.filter(r => !r.price).length };
+}
+
+function renderStock(head, sk) {
+  const d = S.money;
+  const inc = d.inc || {};
+  const q = S.stockQ || '';
+  let h = head + `<div class="card bigdebt"><span>Tiền hàng tồn (${sk.codes} mã · ${fmtNum(sk.qty)} cái)</span><b>${fmtMoney(sk.total)}</b>
+      <label class="tick" style="justify-content:center;margin-top:6px"><input type="checkbox" id="incStock2" ${inc.stock ? 'checked' : ''}>
+      <span>${inc.stock ? 'Đang tính vào trang Tổng tiền' : 'Không tính vào trang Tổng tiền'}</span></label>
+      <small class="mini" style="display:block;margin-top:4px">Giá lấy theo ${esc(defList() || 'giá chung')} ở tab 👕 Hàng &amp; giá.</small></div>
+    <button class="btn pri" id="skAdd" style="width:100%;font-size:17px;padding:14px;margin-bottom:12px">＋ Nhập mã hàng tồn</button>`;
+  if (sk.noPrice) h += `<div class="note w" style="margin:0 0 10px">⚠️ ${sk.noPrice} mã chưa có giá chung nên đang tính 0đ. Vào 👕 Hàng &amp; giá để điền giá.</div>`;
+  if (sk.codes > 6) h += `<input class="in" id="skQ" placeholder="🔍 Tìm mã trong tồn kho…" value="${esc(q)}" style="margin-bottom:10px">`;
+  const nq = norm(q);
+  const rows = sk.rows.filter(r => !nq || norm(r.code + ' ' + (r.p?.name || r.name)).includes(nq));
+  h += rows.length ? `<div class="card">${rows.map(r => `<div class="mrow" style="align-items:center;gap:8px">
+        ${thumbHtml(r.code, 's')}
+        <span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(r.code)}</b> ${esc(r.p?.name || r.name)}<br>
+        <small style="color:var(--muted)">${fmtNum(r.qty)} ${esc(unitOf(r.code))} × ${r.price ? fmtMoney(r.price) : '<span style="color:var(--amber)">chưa có giá</span>'}</small></span>
+        <b>${fmtMoney(r.value)}</b>
+        <button class="btn sm" data-skedit="${esc(r.code)}" title="Sửa số lượng" style="flex:0 0 auto">✏️</button></div>`).join('')}</div>`
+    : `<div class="empty">${sk.codes ? 'Không thấy mã nào.' : 'Chưa nhập mã hàng tồn nào. Bấm <b>＋ Nhập mã hàng tồn</b>.'}</div>`;
+  $('#tienBody').innerHTML = h;
+  $$('[data-mtab]').forEach(b => b.onclick = () => { S.moneyTab = b.dataset.mtab; renderMoney(); });
+  $('#incStock2').onchange = async e => {
+    const v = e.target.checked; d.inc = Object.assign({}, d.inc, { stock: v }); renderMoney();
+    try { const r = await api('setMoneyInc', { stock: v }); d.inc = r.inc; renderMoney(); } catch (er) { toast(er.message); loadMoney(true); }
+  };
+  $('#skAdd').onclick = () => stockForm('');
+  $$('[data-skedit]').forEach(b => b.onclick = () => stockForm(b.dataset.skedit));
+  const qi = $('#skQ');
+  if (qi) qi.oninput = () => { S.stockQ = qi.value; renderMoney(); const n = $('#skQ'); n.focus(); n.setSelectionRange(qi.value.length, qi.value.length); };
+}
+
+/** Nhập / sửa số lượng tồn của một mã. Gõ mã giống lúc ghi phiếu (chỉ cần số, vd 23 ra AG23). */
+function stockForm(code) {
+  const items = S.money?.stockItems || [];
+  let cur = code ? prodOf(code) || { code, name: '' } : null;
+  openSheet(`<h2>${code ? '✏️ Sửa số lượng tồn' : '＋ Nhập mã hàng tồn'}</h2>
+    <label class="lbl">Mã hàng (gõ số hoặc tên)</label>
+    <input class="in" id="skCode" value="${esc(code || '')}" autocomplete="off" ${code ? 'readonly' : ''} style="margin-bottom:4px">
+    <div id="skSugg"></div>
+    <div id="skInfo" class="mini" style="margin:4px 0 8px"></div>
+    <label class="lbl">Số lượng còn tồn</label><input class="in" id="skQty" inputmode="decimal" style="margin-bottom:4px;font-size:18px">
+    <small class="mini" style="display:block;margin-bottom:8px">Gõ số đang còn trong kho (thay số cũ). Gõ 0 để bỏ mã này khỏi tồn kho.</small>
+    <div class="row" style="margin-top:10px"><button class="btn" id="skNo">Thôi</button>
+      ${code ? '' : '<button class="btn" id="skMore">Lưu &amp; nhập tiếp</button>'}<button class="btn pri" id="skOk">Lưu</button></div>`);
+  const ci = $('#skCode'), qi = $('#skQty');
+  const showInfo = () => {
+    if (!cur) { $('#skInfo').textContent = ''; return; }
+    const have = items.find(x => x.code === cur.code);
+    const price = stockPrice(cur.code);
+    $('#skInfo').innerHTML = `<b style="color:var(--ink)">${esc(cur.code)} ${esc(cur.name || '')}</b> · Giá chung ${price ? fmtMoney(price) : '<span style="color:var(--amber)">chưa có</span>'}` +
+      (have ? ` · <b>đang tồn ${fmtNum(have.qty)}</b>` : '');
+    if (have && !qi.value) qi.value = fmtNum(have.qty).replace(/\./g, '');
+  };
+  const pick = c => { cur = prodOf(c); ci.value = cur.code + ' ' + cur.name; $('#skSugg').innerHTML = ''; showInfo(); qi.focus(); qi.select(); };
+  ci.oninput = () => {
+    cur = null; showInfo();
+    const r = ci.value.trim() ? searchProducts(ci.value).slice(0, 6) : [];
+    $('#skSugg').innerHTML = r.length ? `<div class="sugg">${r.map(({ p }) => `<button type="button" class="si" data-skp="${esc(p.code)}" style="display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:6px;border:0;background:none">
+        ${thumbHtml(p.code, 's')}<span><b>${esc(p.code)}</b> ${esc(p.name)}<br><small class="mini">${stockPrice(p.code) ? fmtMoney(stockPrice(p.code)) : 'chưa có giá'}</small></span></button>`).join('')}</div>`
+      : (ci.value.trim() ? '<div class="mini" style="color:var(--red)">Không có mã này trong Hàng &amp; giá.</div>' : '');
+    $$('[data-skp]').forEach(b => b.onclick = () => pick(b.dataset.skp));
+  };
+  ci.onkeydown = e => { if (e.key === 'Enter') { const f = $('[data-skp]'); if (f) { e.preventDefault(); pick(f.dataset.skp); } } };
+  qi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ($('#skMore') || $('#skOk')).click(); } };
+  showInfo();
+  $('#skNo').onclick = closeSheet;
+  const save = async more => {
+    if (!cur) { toast('Chọn mã hàng trong danh sách gợi ý.'); return; }
+    const qty = parseNum(qi.value);
+    if (qi.value.trim() === '' || qty < 0) { toast('Gõ số lượng.'); return; }
+    $$('#sheet .btn').forEach(b => b.disabled = true);
+    try {
+      await api('setStockQty', { code: cur.code, qty });
+      toast(qty ? `✅ ${cur.code}: tồn ${fmtNum(qty)}` : `Đã bỏ ${cur.code} khỏi tồn kho`);
+      await loadMoney(true);
+      if (more) stockForm(''); else closeSheet();
+    } catch (e) { toast(e.message); $$('#sheet .btn').forEach(b => b.disabled = false); }
+  };
+  $('#skOk').onclick = () => save(false);
+  const mo = $('#skMore'); if (mo) mo.onclick = () => save(true);
+  setTimeout(() => (code ? qi : ci).focus(), 50);
 }
 
 /* ---- Tab con: Cắt hàng (nhập phụ kiện ở các nhà, trả tiền, đang nợ bao nhiêu) ---- */
