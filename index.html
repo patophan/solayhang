@@ -105,6 +105,20 @@
   .skgrid .in.has { border-color: var(--teal); }
   .skst { font-size: 13px; font-weight: 600; margin-top: 8px; color: var(--teal); }
   .skst.w { color: var(--amber); } .skst.e { color: var(--red); }
+  /* Soạn hàng cho xưởng */
+  .sogrp { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+  .sohd { display: flex; gap: 8px; align-items: center; }
+  .sohd .t, .sorow .t { flex: 1; min-width: 0; line-height: 1.25; }
+  .sohd .t small, .sorow .t small { display: block; color: var(--muted); font-size: 12px; }
+  .sohd select.in { width: 44%; flex: none; font-size: 14px; padding: 8px 26px 8px 9px; }
+  .sorow { display: flex; gap: 8px; align-items: center; padding: 6px 0 0 42px; }
+  .sorow .in { width: 72px; flex: none; text-align: center; font-weight: 700; padding: 8px 4px; }
+  .sorow .btn { flex: none; }
+  .sotb { border-collapse: collapse; margin-top: 8px; }
+  .sotb th { font-size: 13px; padding: 4px 8px; text-align: center; white-space: nowrap; }
+  .sotb td { border: 1px solid var(--line); padding: 4px; text-align: center; min-width: 70px; }
+  .sotb .in { width: 62px; text-align: center; font-weight: 700; padding: 8px 4px; }
+  .sotb small { display: block; color: var(--muted); font-size: 11px; }
   .pick { display: flex; gap: 6px; align-items: center; padding-right: 30px; }
   .pick input.code { flex: 1; min-width: 0; font-weight: 700; text-transform: uppercase; font-size: 17px; letter-spacing: .02em; }
   .pick input.code::placeholder { text-transform: none; font-weight: 400; font-size: 15px; letter-spacing: 0; }
@@ -345,6 +359,7 @@
         <div class="tiles one">
           <button class="tile t1" id="manualOrder"><span class="ti">📦</span><b>Ghi phiếu lấy hàng</b><small id="micSub"></small></button>
           <button class="tile t3" id="manualPay"><span class="ti">💵</span><b>Ghi trả tiền xưởng</b></button>
+          <button class="tile t2" id="openSoan"><span class="ti">🧺</span><b>Soạn hàng cho xưởng<small id="soanSub" style="display:block;font-size:14px;font-weight:400;opacity:.9"></small></b></button>
         </div>
         <div class="example">
           <b>Cách ghi:</b> chọn xưởng → gõ mã (chỉ cần số, vd <b>23</b> ra AG23) → số lượng. Giá tự điền theo xưởng.
@@ -353,6 +368,12 @@
         <div id="noProd" class="note w hidden" style="margin-top:12px">Chưa có sản phẩm nào. Vào tab <b>👕 Hàng</b> → <b>＋ Thêm sản phẩm</b> để nhập mã, tên và ảnh.</div>
       </div>
       <div id="form" class="hidden"></div>
+    </section>
+
+    <!-- SOẠN HÀNG -->
+    <section id="v-soan" class="hidden">
+      <button class="btn ghost" id="backGhi">‹ Ghi sổ</button>
+      <div id="soanBody"></div>
     </section>
 
     <!-- THEO NGÀY -->
@@ -406,7 +427,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19b';
+const BUILD = '2026-12-19d';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -571,6 +592,7 @@ async function loadInit() {
   store.set('init', JSON.stringify(d));
   $('#shopName').textContent = '👕 ' + (S.data.shop || 'Sổ lấy hàng');
   $('#noProd').classList.toggle('hidden', !!(d.products || []).length);
+  soanBadge(d.soanPcs);
   if (S.view === 'gia') renderGia();
   loadThumbs();
 }
@@ -595,10 +617,11 @@ async function startApp() {
 /* ---------------------- Điều hướng ---------------------- */
 function go(v) {
   S.view = v;
-  ['ghi', 'ngay', 'no', 'khach', 'gia', 'bc', 'tien'].forEach(x => $('#v-' + x).classList.toggle('hidden', x !== v));
+  ['ghi', 'soan', 'ngay', 'no', 'khach', 'gia', 'bc', 'tien'].forEach(x => $('#v-' + x).classList.toggle('hidden', x !== v));
   if (v !== 'tien') stopMoneyWait();
-  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'khach' && b.dataset.v === 'no')));
+  $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'khach' && b.dataset.v === 'no') || (v === 'soan' && b.dataset.v === 'ghi')));
   window.scrollTo(0, 0);
+  if (v === 'soan') loadSoan();
   if (v === 'ngay') loadDay(S.day || todayStr());
   if (v === 'no') loadDebts();
   if (v === 'gia') renderGia();
@@ -765,10 +788,9 @@ function skStatus(l) {
   if (n < q) return { c: 'w', t: `Cộng kho ${fmtNum(n)}/${fmtNum(q)} cái · còn ${fmtNum(q - n)} cái không vào kho` };
   return { c: '', t: `✓ Cộng đủ ${fmtNum(n)} cái vào kho` };
 }
-function renderSkus(l, i) {
-  if (S.stockErr) return `<div class="note e">${esc(S.stockErr)}</div>`;
-  if (!S.stockList) return `<div class="skbox"><span class="spin"></span> Đang tải màu, size…</div>`;
-  const list = skusOf(l), groups = [];
+/** Lưới ô số lượng theo màu/size. vals: {SKU: số}, attr: tên data-* của ô. */
+function skuGrid(list, vals, attr, i) {
+  const groups = [];
   list.forEach(x => {
     // "Đen, M" → màu Đen, size M
     const v = skuVariant(x), at = v.lastIndexOf(','), color = at > 0 ? v.slice(0, at).trim() : '', size = at > 0 ? v.slice(at + 1).trim() : v;
@@ -780,9 +802,14 @@ function renderSkus(l, i) {
     const rows = groups.map(g => ({ x: g.rows[0].x, size: g.color || g.rows[0].size }));
     groups.splice(0, groups.length, { k: '', color: '', rows });
   }
-  const st = skStatus(l);
-  return `<div class="skbox">${groups.map(g => `${g.color ? `<div class="cl">${esc(g.color)}</div>` : ''}<div class="skgrid"${g.color ? '' : ' style="margin-top:6px"'}>${g.rows.map(({ x, size }) =>
-      `<label title="${esc(x.sku)}">${esc(size)}<input class="in${l.stock[x.key] ? ' has' : ''}" data-sq="${esc(x.key)}" data-i="${i}" inputmode="numeric" autocomplete="off" value="${l.stock[x.key] || ''}" placeholder="0"><small>tồn ${fmtNum(x.qty)}</small></label>`).join('')}</div>`).join('')}
+  return groups.map(g => `${g.color ? `<div class="cl">${esc(g.color)}</div>` : ''}<div class="skgrid"${g.color ? '' : ' style="margin-top:6px"'}>${g.rows.map(({ x, size }) =>
+      `<label title="${esc(x.sku)}">${esc(size)}<input class="in${vals[x.key] ? ' has' : ''}" data-${attr}="${esc(x.key)}" data-i="${i ?? ''}" inputmode="numeric" autocomplete="off" value="${vals[x.key] || ''}" placeholder="0"><small>tồn ${fmtNum(x.qty)}</small></label>`).join('')}</div>`).join('');
+}
+function renderSkus(l, i) {
+  if (S.stockErr) return `<div class="note e">${esc(S.stockErr)}</div>`;
+  if (!S.stockList) return `<div class="skbox"><span class="spin"></span> Đang tải màu, size…</div>`;
+  const list = skusOf(l), st = skStatus(l);
+  return `<div class="skbox">${skuGrid(list, l.stock, 'sq', i)}
     ${list.length ? `<div class="skst ${st.c}" data-skst="${i}">${esc(st.t)}</div>` : `<div class="mini">Kho chưa có màu/size nào của ${esc(l.code)}.</div>`}
     <button class="btn sm" data-sknew="${i}" style="margin-top:8px">＋ Thêm màu/size mới</button></div>`;
 }
@@ -824,6 +851,8 @@ function closeDraft() {
 
 $('#manualOrder').onclick = () => openDraft(emptyDraft('order'));
 $('#manualPay').onclick = () => openDraft(emptyDraft('payment'));
+$('#openSoan').onclick = () => go('soan');
+$('#backGhi').onclick = () => go('ghi');
 function lineCalc(l) { const qty = l.qty || 0; return { p: prodOf(l.code), qty, money: Math.round(qty * (l.price || 0)) }; }
 function totals(dr) {
   let qty = 0, money = 0;
@@ -1219,6 +1248,408 @@ async function doSave(dr) {
 }
 
 /* =========================================================
+   SOẠN HÀNG CHO XƯỞNG: danh sách cần lấy → gửi phiếu soạn → lấy xong bấm 1 nút là vào sổ nợ + tồn kho
+   Hàng thiếu từ ShipXanh tự vào đây. Mỗi màu/size nằm ở 1 xưởng, chia đôi được.
+   ========================================================= */
+let soanQ = Promise.resolve(), soanPend = 0, soanTimer = null;
+const soanPcs = list => list.reduce((a, x) => a + x.can, 0);
+const soanNeed = x => Math.max(x.can, x.don);
+/** Gọi máy chủ lần lượt; chỉ vẽ lại khi đã xong hết các lần sửa đang chờ. */
+function soanCall(payload, quiet) {
+  soanPend++;
+  const run = soanQ.then(() => api('soan', payload));
+  soanQ = run.catch(() => {});
+  return run.then(r => { soanPend--; if (!soanPend) { S.soan = r; renderSoan(); } return r; },
+    e => { soanPend--; if (!quiet) toast(e.message, 4500); if (!soanPend) loadSoan(true); throw e; });
+}
+async function loadSoan(quiet) {
+  if (!S.soan && !quiet) $('#soanBody').innerHTML = '<div class="loading"><span class="spin"></span></div>';
+  try { const r = await api('soanList'); S.soanMakers = r.makers || {}; if (!soanPend) { S.soan = r; renderSoan(); } }
+  catch (e) { if (!quiet) $('#soanBody').innerHTML = `<div class="errbox">${esc(/Không rõ yêu cầu/.test(e.message) ? 'Máy chủ chưa cập nhật Code.gs bản mới.' : e.message)}</div>`; }
+}
+function soanBadge(n) { const el = $('#soanSub'); if (el) el.textContent = n ? 'Đang cần lấy ' + fmtNum(n) + ' cái' : ''; }
+function soanWatch(since) {
+  clearTimeout(soanTimer); const end = Date.now() + 5 * 60000;
+  const tick = async () => {
+    if (S.view !== 'soan' || Date.now() > end) return;
+    await loadSoan(true);
+    const last = S.soan?.kx?.last;
+    if (last && last.at >= since) { toast((last.ok ? '✅ ' : '⚠️ ') + last.msg, 6000); return; }
+    soanTimer = setTimeout(tick, 8000);
+  };
+  soanTimer = setTimeout(tick, 8000);
+}
+
+/** Danh sách chọn xưởng; makers: các xưởng đã từng lấy mã này → xếp lên đầu. skip: xưởng đã có sẵn. */
+const xuongOpts = (cur, makers, skip) => {
+  const names = (S.data?.xuongs || []).map(x => x.name); if (cur && !names.includes(cur)) names.push(cur);
+  const opt = n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`;
+  const ok = names.filter(n => !(skip || []).includes(n)).sort((a, b) => a.localeCompare(b, 'vi')), top = (makers || []).filter(n => ok.includes(n)), rest = ok.filter(n => !top.includes(n));
+  return `<option value="">– Chọn xưởng –</option>${top.length ? `<optgroup label="Đã từng lấy mã này">${top.map(opt).join('')}</optgroup><optgroup label="Xưởng khác">${rest.map(opt).join('')}</optgroup>` : rest.map(opt).join('')}<option value="+">＋ Xưởng mới…</option>`;
+};
+/** Chọn "＋ Xưởng mới…" → hỏi tên. Trả về tên xưởng, hoặc null nếu thôi. */
+function askXuong(v) {
+  if (v !== '+') return Promise.resolve(v);
+  return new Promise(res => {
+    openSheet(`<h2>＋ Xưởng mới</h2><input class="in" id="nxName" placeholder="Tên xưởng" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button class="btn" id="nxNo">Thôi</button><button class="btn pri" id="nxOk">Dùng xưởng này</button></div>`);
+    setTimeout(() => $('#nxName')?.focus(), 50);
+    $('#nxNo').onclick = () => { closeSheet(); res(null); };
+    $('#nxOk').onclick = () => { const n = $('#nxName').value.trim(); if (!n) { toast('Gõ tên xưởng.'); return; }
+      const old = (S.data?.xuongs || []).find(x => norm(x.name) === norm(n)); if (!old) (S.data.xuongs = S.data.xuongs || []).push({ name: n, type: '' }); closeSheet(); res(old ? old.name : n); };
+  });
+}
+
+/** Gom theo mã SP: [{code, name, rows, pcs}] */
+function soanCodes(items) {
+  const m = {};
+  items.forEach(x => { const k = x.code || x.skuCode; (m[k] = m[k] || { key: k, code: x.code, name: prodOf(x.code)?.name || x.name, rows: [] }).rows.push(x); });
+  return Object.values(m).sort((a, b) => a.key.localeCompare(b.key, 'vi', { numeric: true })).map(g => Object.assign(g, { pcs: soanPcs(g.rows) }));
+}
+const soanNote = x => {
+  const kho = Math.max(0, x.can - x.don), thieu = x.don - x.can;
+  return [x.don ? 'cho đơn ' + fmtNum(Math.min(x.don, x.can)) : '', kho ? 'vào kho ' + fmtNum(kho) : '', thieu > 0 ? `<b style="color:var(--red)">đơn còn thiếu ${fmtNum(thieu)}</b>` : ''].filter(Boolean).join(' · ');
+};
+
+function renderSoan() {
+  const d = S.soan; if (!d) return;
+  const items = d.items, kx = d.kx || {}, last = kx.last;
+  soanBadge(soanPcs(items));
+  if (S.view !== 'soan') return;
+  const vpsOn = kx.lastPoll && Date.now() - kx.lastPoll < 3 * 60000, waiting = kx.req && (!last || last.at < kx.req);
+  let h = `<div class="card">${kx.start ? `<button class="btn pri big" id="soCheck"${waiting ? ' disabled' : ''}>${waiting ? '<span class="spin"></span> Đang đọc ShipXanh…' : '🔄 Check đơn ShipXanh'}</button>
+      <div class="mini" style="margin-top:6px">Trừ kho theo các đơn đã in. Mã nào kho không đủ thì tự vào danh sách bên dưới. ${vpsOn ? '' : '<b style="color:var(--red)">Máy VPS đang không chạy.</b>'}</div>
+      ${last ? `<div class="mini" style="color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>` : ''}` : '<div class="mini">Chưa bật trừ kho ShipXanh (vào 💰 Tiền → Tồn kho để bật). Vẫn thêm tay được.</div>'}
+      <button class="btn big" id="soAdd" style="margin-top:10px">＋ Thêm hàng cần lấy</button></div>`;
+  const by = {}; items.forEach(x => (by[x.xuong] = by[x.xuong] || []).push(x));
+  // Mã này còn nằm ở xưởng nào khác
+  const others = (key, xn) => { const m = {}; items.forEach(x => { if ((x.code || x.skuCode) === key && x.xuong !== xn && x.can) m[x.xuong] = (m[x.xuong] || 0) + x.can; });
+    return Object.entries(m).map(([n, q]) => `${n ? esc(n) : 'chưa chọn xưởng'}: ${fmtNum(q)}`).join(' · '); };
+  Object.keys(by).sort((a, b) => !a ? -1 : !b ? 1 : a.localeCompare(b, 'vi')).forEach(xn => {
+    const rows = by[xn], live = rows.filter(x => x.can > 0);
+    const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0], same = rows.every(x => x.sent === x.can);
+    h += `<div class="card" data-sx="${esc(xn)}"${xn ? '' : ' style="border:1.5px solid var(--amber)"'}>
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:18px">${xn ? '🏭 ' + esc(xn) : '⚠️ Chưa chọn xưởng'}</b><b style="white-space:nowrap">${fmtQty(soanPcs(rows))}</b></div>
+      <div class="mini">${!xn ? 'Chọn xưởng cho từng mã. App nhớ để lần sau tự xếp.' : !sentAt ? 'Chưa gửi phiếu soạn' : same ? `<span style="color:var(--teal)">✅ Đã gửi phiếu soạn ${esc(sentAt)}</span>` : `<b style="color:var(--amber)">Đã gửi ${esc(sentAt)}, sau đó số lượng có đổi</b>`}</div>`;
+    soanCodes(rows).forEach(g => {
+      h += `<div class="sogrp"><div class="sohd">${thumbHtml(g.code || g.key, 's')}<div class="t"><b>${esc(g.key)}</b> <span class="mini">${fmtNum(g.pcs)} cái</span><small>${esc(g.name)}</small></div>
+          <select class="in" data-soall="${esc(g.rows.map(x => x.id).join(','))}" aria-label="Xưởng của ${esc(g.key)}">${xuongOpts(xn, S.soanMakers?.[g.code])}</select></div>
+        <div class="sodiv" style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn sm" data-sodiv="${esc(g.key)}">✂️ Chia nhiều xưởng</button><span class="mini">${others(g.key, xn)}</span></div>
+        ${g.code ? '' : `<div class="note w">Mã này chưa có trong Hàng & giá nên chưa nhập sổ nợ được.
+          <select class="in" data-socode="${esc(g.rows[0].id)}" style="margin-top:4px"><option value="">Chọn mã tương ứng…</option>${(S.data?.products || []).map(p => `<option value="${esc(p.code)}">${esc(p.code + ' ' + p.name)}</option>`).join('')}</select></div>`}
+        ${g.rows.map(x => `<div class="sorow"><div class="t">${esc(skuVariant(x))}<small data-sonote="${esc(x.id)}">${soanNote(x)}</small></div>
+          <input class="in" data-soqty="${esc(x.id)}" inputmode="numeric" value="${x.can}" aria-label="Số lượng ${esc(x.sku)}"><button class="btn sm" data-sodel="${esc(x.id)}" aria-label="Xóa ${esc(x.sku)}">🗑</button></div>`).join('')}</div>`;
+    });
+    if (xn) h += `<div class="row" style="margin-top:12px"><button class="btn" data-sosend="${esc(xn)}"${live.length ? '' : ' disabled'}>📤 Gửi phiếu soạn</button><button class="btn pri" data-sodone="${esc(xn)}"${live.length ? '' : ' disabled'}>✅ Đã lấy hàng</button></div>`;
+    h += '</div>';
+  });
+  if (!items.length) h += '<div class="empty">Không có hàng nào cần lấy.</div>';
+  else h += `${Object.keys(by).some(n => n) ? '<button class="btn pri big" id="soClose" style="margin-bottom:10px">📒 Chốt sổ từng xưởng</button>' : ''}<div class="mini" style="text-align:center">Chưa ghi sổ nợ hay tồn kho cho tới khi bấm <b>Đã lấy hàng</b> hoặc <b>Chốt sổ</b>.<br><button class="btn ghost" id="soClear" style="color:var(--red)">Xóa hết danh sách</button></div>`;
+  $('#soanBody').innerHTML = h;
+
+  const it = id => items.find(x => x.id === id);
+  const c = $('#soCheck'); if (c) c.onclick = async () => {
+    c.disabled = true;
+    try { const t = Date.now(); await api('kxRequest', {}); toast('Đã gửi lệnh. Đợi 1–3 phút.'); await loadSoan(true); soanWatch(t - 5000); } catch (e) { toast(e.message); c.disabled = false; }
+  };
+  $('#soAdd').onclick = () => soanAddForm();
+  const cl = $('#soClear'); if (cl) cl.onclick = async () => {
+    if (await confirmBox('Xóa hết danh sách?', `Bỏ ${fmtQty(soanPcs(items))} đang cần lấy. Sổ nợ và kho không đổi.`, 'Xóa hết', true)) soanCall({ op: 'remove', ids: items.map(x => x.id) }).catch(() => {});
+  };
+  $$('[data-soall]').forEach(s => s.onchange = async () => {
+    const x = await askXuong(s.value); if (x === null) { renderSoan(); return; }
+    s.disabled = true; soanCall({ op: 'assign', ids: s.dataset.soall.split(','), xuong: x, whole: true }).catch(() => {});
+  });
+  $$('[data-socode]').forEach(s => s.onchange = () => { if (s.value) soanCall({ op: 'code', ids: [s.dataset.socode], code: s.value }).catch(() => {}); });
+  $$('[data-soqty]').forEach(el => {
+    const x = it(el.dataset.soqty);
+    el.onfocus = () => setTimeout(() => { try { el.select(); } catch (e) {} }, 0);
+    el.oninput = () => { const n = $(`[data-sonote="${CSS.escape(x.id)}"]`); n.innerHTML = soanNote(Object.assign({}, x, { can: parseMoney(el.value) })); };
+    el.onkeydown = e => { if (e.key === 'Enter') el.blur(); };
+    el.onchange = () => { x.can = parseMoney(el.value); el.value = x.can; soanCall({ op: 'qty', id: x.id, qty: x.can }).catch(() => {}); };
+  });
+  $$('[data-sodiv]').forEach(b => b.onclick = () => soanAfter(() => soanDivide(b.dataset.sodiv)));
+  $$('[data-sodel]').forEach(b => b.onclick = async () => { const x = it(b.dataset.sodel);
+    if (await confirmBox('Xóa khỏi danh sách?', `${x.code || x.skuCode} ${skuVariant(x)} · ${fmtQty(soanNeed(x))}`, 'Xóa', true)) soanCall({ op: 'remove', id: x.id }).catch(() => {}); });
+  const cz = $('#soClose'); if (cz) cz.onclick = () => soanAfter(soanCloseForm);
+  $$('[data-sosend]').forEach(b => b.onclick = () => soanAfter(() => soanSlip(b.dataset.sosend)));
+  $$('[data-sodone]').forEach(b => b.onclick = () => soanAfter(() => soanDoneForm(b.dataset.sodone)));
+}
+/** Đợi lưu xong các số vừa sửa rồi mới làm tiếp. */
+async function soanAfter(fn) { if (soanPend) { toast('Đang lưu số vừa sửa…', 1500); await soanQ; await new Promise(r => setTimeout(r, 50)); } fn(); }
+
+/** Màu / size của một SKU: "Đen, L" → {color:'Đen', size:'L'} */
+function skuCS(x) {
+  const v = skuVariant(x), at = v.lastIndexOf(',');
+  return at > 0 ? { color: v.slice(0, at).trim(), size: v.slice(at + 1).trim() } : { color: '', size: v };
+}
+const SIZE_ORD = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
+function sizeCmp(a, b) {
+  const i = SIZE_ORD.indexOf(a.toUpperCase()), j = SIZE_ORD.indexOf(b.toUpperCase());
+  return i >= 0 && j >= 0 ? i - j : i >= 0 ? -1 : j >= 0 ? 1 : a.localeCompare(b, 'vi', { numeric: true });
+}
+/** Xếp các SKU của một mã thành bảng size × màu: {colors, sizes, at(màu, size) → các dòng} */
+function soanGrid(rows) {
+  const colors = [], sizes = [], cell = {};
+  rows.forEach(x => {
+    const c = skuCS(x), k = norm(c.color) + '|' + norm(c.size);
+    if (!colors.some(y => norm(y) === norm(c.color))) colors.push(c.color);
+    if (!sizes.some(y => norm(y) === norm(c.size))) sizes.push(c.size);
+    (cell[k] = cell[k] || []).push(x);
+  });
+  return { colors, sizes: sizes.sort(sizeCmp), at: (c, s) => cell[norm(c) + '|' + norm(s)] || [] };
+}
+
+/**
+ * Chia một mã cho nhiều xưởng: mỗi xưởng một bảng size × màu. Xưởng A chỉ có 8 → sửa số của A, 2 cái còn lại dồn sang B.
+ */
+function soanDivide(key) {
+  const rows = (S.soan?.items || []).filter(x => (x.code || x.skuCode) === key); if (!rows.length) return;
+  const skus = [], need = {}, plan = {}, xs = [];
+  rows.forEach(x => {
+    if (!need[x.key]) { need[x.key] = 0; skus.push(x); }
+    need[x.key] += soanNeed(x);
+    if (x.xuong) { if (!plan[x.xuong]) { plan[x.xuong] = {}; xs.push(x.xuong); } plan[x.xuong][x.key] = (plan[x.xuong][x.key] || 0) + x.can; }
+  });
+  const grid = soanGrid(skus), total = skus.reduce((a, x) => a + need[x.key], 0);
+  const restOf = k => Math.max(0, need[k] - xs.reduce((a, n) => a + (plan[n][k] || 0), 0));
+  const table = cell => `<div style="overflow-x:auto"><table class="sotb"><tr><th></th>${grid.colors.map(c => `<th>${esc(c || 'Số lượng')}</th>`).join('')}</tr>${grid.sizes.map(s =>
+    `<tr><th>${esc(s)}</th>${grid.colors.map(c => `<td>${grid.at(c, s).map(cell).join('')}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  const draw = () => {
+    openSheet(`<h2>✂️ Chia xưởng – ${esc(key)}</h2><div class="mini">Cần lấy <b>${fmtQty(total)}</b>. Gõ số từng xưởng lấy được, phần còn thiếu dồn sang xưởng khác.</div>
+      ${xs.map((n, i) => `<div class="sogrp"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>🏭 ${esc(n)} · <span data-vsum="${i}"></span></b><button class="btn sm" data-vfill="${i}"></button></div>
+        ${table(x => `<input class="in" data-vq="${i}" data-k="${esc(x.key)}" inputmode="numeric" value="${plan[n][x.key] || ''}" placeholder="0" aria-label="${esc(n + ' ' + x.sku)}"><small>/${fmtNum(need[x.key])}</small>`)}</div>`).join('')}
+      <div class="sogrp"><label class="f" style="margin-top:0">＋ Thêm xưởng cùng làm mã này</label><select class="in" id="vAdd">${xuongOpts('', S.soanMakers?.[rows[0].code], xs)}</select></div>
+      <div id="vRest" style="margin-top:12px"></div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="vNo">Thôi</button><button class="btn pri" id="vOk">Lưu</button></div>`);
+    const calc = () => {
+      const left = skus.filter(x => restOf(x.key)), n = left.reduce((a, x) => a + restOf(x.key), 0);
+      xs.forEach((name, i) => {
+        $(`[data-vsum="${i}"]`).textContent = fmtQty(Object.values(plan[name]).reduce((a, q) => a + q, 0));
+        const b = $(`[data-vfill="${i}"]`); b.style.visibility = n ? '' : 'hidden'; b.textContent = `Dồn ${fmtNum(n)} cái vào đây`;
+      });
+      $('#vRest').innerHTML = n ? `<div class="note w">Còn <b>${fmtQty(n)}</b> chưa có xưởng: ${left.map(x => esc(skuVariant(x)) + ' × ' + fmtNum(restOf(x.key))).join(', ')}</div>` : '<div class="note i">✅ Đã chia đủ.</div>';
+    };
+    calc();
+    $$('[data-vq]').forEach(el => {
+      el.onfocus = () => setTimeout(() => { try { el.select(); } catch (e) {} }, 0);
+      el.oninput = () => { plan[xs[el.dataset.vq]][el.dataset.k] = parseMoney(el.value); calc(); };
+    });
+    $$('[data-vfill]').forEach(b => b.onclick = () => { const p = plan[xs[b.dataset.vfill]]; skus.forEach(x => { p[x.key] = (p[x.key] || 0) + restOf(x.key); }); draw(); });
+    $('#vAdd').onchange = async () => {
+      const n = await askXuong($('#vAdd').value);
+      if (n && !plan[n]) { plan[n] = {}; xs.push(n); if (xs.length === 1) skus.forEach(x => { plan[n][x.key] = need[x.key]; }); }
+      draw();
+    };
+    $('#vNo').onclick = closeSheet;
+    $('#vOk').onclick = async () => {
+      $$('#sheet .btn').forEach(b => b.disabled = true);
+      try {
+        await soanCall({ op: 'alloc', items: rows.map(x => ({ id: x.id, can: x.can })), plan: [].concat(...xs.map(n => skus.map(x => ({ key: x.key, xuong: n, qty: plan[n][x.key] || 0 })))) });
+        closeSheet(); toast('✅ Đã chia ' + key);
+      } catch (e) { $$('#sheet .btn').forEach(b => b.disabled = false); }
+    };
+  };
+  draw();
+}
+
+/* ---- Phiếu soạn: mỗi mã một bảng size × màu, không có giá ---- */
+const colorLab = c => !c ? 'SỐ LƯỢNG' : /^m[àa]u\s/i.test(c) ? c.toUpperCase() : 'MÀU ' + c.toUpperCase();
+const sizeLab = s => /^(size|free)/i.test(s) || s.length > 5 ? s.toUpperCase() : 'SIZE ' + s.toUpperCase();
+function soanText(xn, rows) {
+  return [`SOẠN HÀNG ${fmtDate(todayStr())} – ${xn}`].concat(...soanCodes(rows).map(g => {
+    const t = soanGrid(g.rows), q = (c, s) => soanPcs(t.at(c, s));
+    return ['', `${g.key}: ${fmtNum(g.pcs)} cái`].concat(t.colors.map(c => `- ${c ? c + ': ' : ''}${t.sizes.filter(s => q(c, s)).map(s => `${s} × ${fmtNum(q(c, s))}`).join(', ')}`));
+  })).join('\n');
+}
+function soanSlip(xn) {
+  const rows = (S.soan?.items || []).filter(x => x.xuong === xn && x.can > 0); if (!rows.length) return;
+  const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0];
+  showInvoice(soanCodes(rows).map(g => drawSoanTable(xn, g)), `Soan hang ${xn} ${fmtDate(todayStr())}`, {
+    xuong: xn, sent: sentAt ? { time: sentAt } : null, text: soanText(xn, rows), unit: 'bảng',
+    save: () => soanCall({ op: 'sent', items: rows.map(x => ({ id: x.id, qty: x.can })) }, true)
+  });
+}
+function drawSoanTable(xn, g) {
+  const t = soanGrid(g.rows), flip = t.colors.length > 6 && t.sizes.length < t.colors.length;   // nhiều màu quá thì xoay bảng cho vừa điện thoại
+  const cols = flip ? t.sizes : t.colors, rows = flip ? t.colors : t.sizes;
+  const colL = flip ? sizeLab : colorLab, rowL = flip ? colorLab : sizeLab, q = (r, c) => soanPcs(flip ? t.at(r, c) : t.at(c, r));
+  const sans = 'Arial, Helvetica, sans-serif', M = 30, top = 92, rh = 84, cv = document.createElement('canvas'), x = cv.getContext('2d');
+  const wide = (s, f) => { x.font = f; return Math.ceil(x.measureText(s).width); };
+  const hf = `bold 34px ${sans}`, w0 = Math.max(220, wide(g.key, `bold 44px ${sans}`) + 40, ...rows.map(r => wide(rowL(r), hf) + 40));
+  const ws = cols.map(c => Math.max(160, wide(colL(c), hf) + 36)), wt = 190;
+  const W = M * 2 + Math.max(700 - M * 2, w0 + ws.reduce((a, b) => a + b, 0) + wt), tw = w0 + ws.reduce((a, b) => a + b, 0) + wt, H = top + rh * (rows.length + 1) + M;
+  cv.width = W; cv.height = H;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  const txt = (s, cx, cy, font, color, maxW, align = 'center') => {
+    let size = +font.match(/(\d+)px/)[1]; x.font = font; x.fillStyle = color; x.textAlign = align; x.textBaseline = 'middle';
+    while (maxW && x.measureText(s).width > maxW && size > 14) { size--; x.font = font.replace(/\d+px/, size + 'px'); }
+    x.fillText(s, cx, cy);
+  };
+  txt(`${xn} · ${fmtDate(todayStr())}${g.name ? ' · ' + g.name : ''}`, M, 50, `30px ${sans}`, '#333', W - 2 * M, 'left');
+  const x0 = M, xt = M + tw - wt, bot = top + rh * (rows.length + 1);
+  x.fillStyle = '#e3edf8'; x.fillRect(x0, top, tw, rh);
+  x.fillStyle = '#fff1d6'; x.fillRect(xt, top + rh, wt, rh * rows.length);
+  txt(g.key, x0 + w0 / 2, top + rh / 2, `bold 44px ${sans}`, '#000', w0 - 16);
+  txt('TỔNG', xt + wt / 2, top + rh / 2, hf, '#000');
+  txt(fmtNum(g.pcs), xt + wt / 2, top + rh + rh * rows.length / 2, `bold 60px ${sans}`, '#c00', wt - 16);
+  const line = (a, b, c, d) => { x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke(); };
+  x.strokeStyle = '#000'; x.lineWidth = 3;
+  rows.forEach((r, i) => { const y = top + rh * (i + 1); txt(rowL(r), x0 + w0 / 2, y + rh / 2, hf, '#000', w0 - 16); line(x0, y, i ? xt : x0 + tw, y); });
+  let cx = x0 + w0;
+  cols.forEach((c, j) => {
+    txt(colL(c), cx + ws[j] / 2, top + rh / 2, hf, '#000', ws[j] - 12);
+    rows.forEach((r, i) => { const n = q(r, c); if (n) txt(fmtNum(n), cx + ws[j] / 2, top + rh * (i + 1) + rh / 2, `bold 46px ${sans}`, '#000'); });
+    line(cx, top, cx, bot); cx += ws[j];
+  });
+  line(xt, top, xt, bot); x.strokeRect(x0, top, tw, bot - top);
+  return cv;
+}
+
+/** Chốt sổ: xem rõ từng nhà lấy mã gì, mấy cái, bao nhiêu tiền rồi ghi một lần cho tất cả. */
+function soanCloseForm() {
+  const items = (S.soan?.items || []).filter(x => x.can > 0), by = {};
+  items.filter(x => x.xuong).forEach(x => (by[x.xuong] = by[x.xuong] || []).push(x));
+  const xs = Object.keys(by).sort((a, b) => a.localeCompare(b, 'vi')).map(n => ({ n, on: true, rows: by[n], gs: soanCodes(by[n]), price: {} }));
+  if (!xs.length) { toast('Chưa có hàng nào được xếp xưởng.'); return; }
+  const bad = xs.map(x => x.gs.find(g => !g.code)).find(Boolean); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
+  xs.forEach(x => x.gs.forEach(g => { x.price[g.code] = effPrice(x.n, g.code); }));
+  const none = soanPcs(items.filter(x => !x.xuong)), multi = {};
+  xs.forEach(x => x.gs.forEach(g => (multi[g.code] = multi[g.code] || []).push([x.n, g.pcs])));
+  const many = Object.entries(multi).filter(([, a]) => a.length > 1);
+  openSheet(`<h2>📒 Chốt sổ từng xưởng</h2><div class="mini">Kiểm tra số thực lấy. Bỏ tích xưởng nào chưa lấy.</div>
+    ${none ? `<div class="note w">Còn ${fmtQty(none)} chưa chọn xưởng, sẽ không ghi.</div>` : ''}
+    ${xs.map((x, i) => `<div class="sogrp"><label class="chk" style="margin:0"><input type="checkbox" data-con="${i}" checked> <b>${esc(x.n)}</b></label>
+      ${x.gs.map(g => `<div class="sorow" style="padding-left:0"><div class="t"><b>${esc(g.code)}</b> × ${fmtNum(g.pcs)}<small data-cm="${i}|${esc(g.code)}"></small></div><input class="in" style="width:104px;text-align:right" data-cp="${i}|${esc(g.code)}" inputmode="numeric" value="${moneyIn(x.price[g.code])}" placeholder="giá/cái" aria-label="Giá ${esc(g.code + ' ' + x.n)}"></div>`).join('')}
+      <div class="tot" style="margin-top:6px"><span>Cộng</span><b data-cs="${i}"></b></div></div>`).join('')}
+    ${many.length ? `<div class="sogrp"><b>Mã lấy ở nhiều xưởng</b>${many.map(([c, a]) => `<div class="mini">${esc(c)}: ${a.map(([n, q]) => `${esc(n)} ${fmtNum(q)}`).join(' + ')} = <b>${fmtNum(a.reduce((s, y) => s + y[1], 0))}</b></div>`).join('')}</div>` : ''}
+    <div id="cTot" class="sogrp"></div>
+    <label class="f">Ngày</label><input type="date" class="in" id="cDate" value="${todayStr()}">
+    <div class="mini" style="margin-top:6px">Tất cả ghi nợ. Xưởng nào trả tiền ngay thì bấm “Đã lấy hàng” của xưởng đó.</div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="cNo">Thôi</button><button class="btn pri" id="cOk" style="flex:2"></button></div>`);
+  const calc = () => {
+    let q = 0, m = 0, kho = 0, n = 0;
+    xs.forEach((x, i) => {
+      let sm = 0; x.gs.forEach(g => { const a = Math.round(g.pcs * x.price[g.code]); sm += a; $(`[data-cm="${CSS.escape(i + '|' + g.code)}"]`).textContent = '= ' + fmtMoney(a); });
+      $(`[data-cs="${i}"]`).textContent = fmtQty(soanPcs(x.rows)) + ' · ' + fmtMoney(sm);
+      if (x.on) { n++; q += soanPcs(x.rows); m += sm; x.rows.forEach(r => { kho += Math.max(0, r.can - r.don); }); }
+    });
+    $('#cTot').innerHTML = `<div class="tot debt"><span>Tổng ghi nợ</span><b>${fmtQty(q)} · ${fmtMoney(m)}</b></div><div class="tot"><span>Cộng vào kho</span><b>${fmtQty(kho)}</b></div>`;
+    $('#cOk').textContent = `✓ Ghi sổ ${n} xưởng`; $('#cOk').disabled = !n;
+  };
+  calc();
+  $$('[data-con]').forEach(c => c.onchange = () => { xs[c.dataset.con].on = c.checked; calc(); });
+  $$('[data-cp]').forEach(el => { const [i, code] = el.dataset.cp.split('|'); el.oninput = () => { xs[i].price[code] = parseMoney(el.value); calc(); }; el.onblur = () => { el.value = moneyIn(xs[i].price[code]); }; });
+  $('#cNo').onclick = closeSheet;
+  $('#cOk').onclick = async () => {
+    const go1 = xs.filter(x => x.on), no = go1.map(x => [x, x.gs.find(g => !x.price[g.code])]).find(y => y[1]);
+    if (no) { toast(`Chưa có giá ${no[1].code} của ${no[0].n}.`); return; }
+    const date = $('#cDate').value, res = [];
+    $$('#sheet .btn').forEach(b => b.disabled = true); $('#cOk').innerHTML = '<span class="spin"></span> Đang ghi…';
+    for (const x of go1) {                       // từng xưởng một: xưởng nào lỗi thì hàng của xưởng đó vẫn nằm trong danh sách
+      const savePrices = {}; x.gs.forEach(g => { if (!effPrice(x.n, g.code)) savePrices[g.code] = x.price[g.code]; });
+      try { const r = await soanCall({ op: 'done', xuong: x.n, date, items: x.rows.map(r => ({ id: r.id, can: r.can, got: r.can })), prices: x.price, savePrices, paid: 0, keep: true }, true); res.push({ ok: true, x, t: r.summary }); }
+      catch (e) { res.push({ ok: false, x, t: e.message }); }
+    }
+    loadInit().catch(() => {});
+    const err = res.filter(r => !r.ok).length;
+    openSheet(`<h2>${err ? '⚠️ Có xưởng chưa ghi được' : '✅ Đã chốt sổ'}</h2>${res.map(r => `<div class="sogrp">${r.ok ? '✅' : '❌'} <b>${esc(r.x.n)}</b>${r.ok ? ': ' + r.x.gs.map(g => `${esc(g.code)} × ${fmtNum(g.pcs)}`).join(', ') : ''}<div class="mini"${r.ok ? '' : ' style="color:var(--red)"'}>${esc(r.t)}</div></div>`).join('')}
+      <button class="btn pri big" id="cX" style="margin-top:14px">Xong</button>`);
+    $('#cX').onclick = closeSheet;
+  };
+}
+
+/** Thêm tay: chọn mã → gõ số từng màu/size. Nhiều mã một lần. */
+function soanAddForm(F) {
+  F = F || { code: '', q: '', stock: {}, skus: {} };
+  const all = () => Object.entries(F.stock).filter(([, n]) => n > 0);
+  const draw = () => {
+    const list = F.code && S.stockList ? (S.stockList || []).filter(x => codeKey(x.code) === codeKey(F.code)) : [];
+    openSheet(`<h2>＋ Thêm hàng cần lấy</h2>
+      <input class="in" id="saQ" placeholder="Gõ mã SP (vd 24) hoặc tên…" value="${esc(F.q)}" autocomplete="off">
+      <div id="saSg"></div>
+      ${F.code ? `<div class="skbox">${S.stockErr ? `<div class="note e">${esc(S.stockErr)}</div>` : !S.stockList ? '<span class="spin"></span> Đang tải màu, size…' : skuGrid(list, F.stock, 'sa')}
+        ${S.stockList && !list.length ? `<div class="mini">Kho chưa có màu/size nào của ${esc(F.code)}.</div>` : ''}<button class="btn sm" id="saNew" style="margin-top:8px">＋ Thêm màu/size mới</button></div>` : ''}
+      <div id="saSum" class="mini" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:12px"><button class="btn" id="saNo">Thôi</button><button class="btn pri" id="saOk">Thêm vào danh sách</button></div>`);
+    const sum = () => { const a = all(); a.forEach(([k]) => { if (!F.skus[k]) F.skus[k] = (S.stockList || []).find(x => x.key === k); });
+      $('#saSum').innerHTML = a.length ? a.map(([k, n]) => `${esc(F.skus[k]?.sku || k)} × <b>${fmtNum(n)}</b>`).join(' · ') + ` <br><b style="color:var(--ink)">Tổng ${fmtQty(a.reduce((s, [, n]) => s + n, 0))}</b>` : 'Gõ xong mã này có thể gõ tiếp mã khác rồi thêm một lần.'; };
+    sum();
+    const q = $('#saQ'), pick = code => { F.code = code; F.q = code; draw(); const f = $('#sheet [data-sa]'); if (f) f.focus(); };
+    q.onfocus = () => setTimeout(() => { try { q.select(); } catch (e) {} }, 0);
+    q.oninput = () => {
+      F.q = q.value; const r = q.value.trim() ? searchProducts(q.value).slice(0, 12) : [];
+      $('#saSg').innerHTML = r.length ? `<div class="sugg">${r.map(({ p }) => `<div class="pi" data-sp="${esc(p.code)}">${thumbHtml(p.code)}<div class="t"><b>${esc(p.code)}</b><span>${esc(p.name)}</span></div></div>`).join('')}</div>` : '';
+      $$('#saSg [data-sp]').forEach(e => { e.onpointerdown = ev => ev.preventDefault(); e.onclick = () => pick(e.dataset.sp); });
+    };
+    q.onkeydown = e => { if (e.key !== 'Enter') return; const p = autoPick(q.value) || searchProducts(q.value)[0]?.p; if (p && q.value.trim()) pick(p.code); };
+    $$('#sheet [data-sa]').forEach(el => {
+      el.onfocus = () => setTimeout(() => { try { el.select(); } catch (e) {} }, 0);
+      el.oninput = () => { const n = parseMoney(el.value); if (n) F.stock[el.dataset.sa] = n; else delete F.stock[el.dataset.sa]; el.classList.toggle('has', !!n); sum(); };
+    });
+    const nw = $('#saNew'); if (nw) nw.onclick = () => {
+      const one = list[0], pre = one && one.sku.includes('-') ? one.sku.slice(0, one.sku.indexOf('-') + 1) : F.code + '-';
+      addSkuForm({ pre, code: F.code, done: async () => { await loadStockList(); draw(); } });
+    };
+    $('#saNo').onclick = closeSheet;
+    $('#saOk').onclick = async () => {
+      const lines = all().map(([k, n]) => ({ sku: F.skus[k]?.sku || k, qty: n }));
+      if (!lines.length) { toast('Gõ số lượng cần lấy.'); return; }
+      $$('#sheet .btn').forEach(b => b.disabled = true);
+      try { await soanCall({ op: 'add', lines }); closeSheet(); toast('✅ Đã thêm vào danh sách cần lấy'); } catch (e) { $$('#sheet .btn').forEach(b => b.disabled = false); }
+    };
+    if (!F.code) setTimeout(() => $('#saQ')?.focus(), 50);
+  };
+  draw();
+  loadStockList().then(() => { if ($('#saQ') && F.code && !all().length) draw(); });
+}
+
+/** Đã lấy hàng: xem lại số lấy được + giá → ghi sổ nợ (mã + tổng số) và cộng kho phần lấy dư. */
+function soanDoneForm(xn) {
+  const rows = (S.soan?.items || []).filter(x => x.xuong === xn && soanNeed(x) > 0), gs = soanCodes(rows);
+  const bad = gs.find(g => !g.code); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
+  const got = {}, price = {}; rows.forEach(x => { got[x.id] = x.can; }); gs.forEach(g => { price[g.code] = effPrice(xn, g.code); });
+  openSheet(`<h2>✅ Đã lấy hàng – ${esc(xn)}</h2><div class="mini">Xưởng thiếu mã nào thì sửa số lấy được ở đây.</div>
+    ${gs.map(g => `<div class="sogrp"><div class="sohd">${thumbHtml(g.code, 's')}<div class="t"><b>${esc(g.code)}</b><small data-dsum="${esc(g.code)}"></small></div>
+      <div style="width:104px"><input class="in" data-dprice="${esc(g.code)}" inputmode="numeric" value="${moneyIn(price[g.code])}" placeholder="giá/cái" aria-label="Giá ${esc(g.code)}" style="text-align:right"></div></div>
+      ${g.rows.map(x => `<div class="sorow"><div class="t">${esc(skuVariant(x))}<small>cần ${fmtNum(soanNeed(x))}</small></div><input class="in" data-dgot="${esc(x.id)}" inputmode="numeric" value="${x.can}" aria-label="Lấy được ${esc(x.sku)}"></div>`).join('')}</div>`).join('')}
+    <div id="dTot" style="margin-top:10px"></div>
+    <div class="row" style="align-items:center;margin-top:6px"><input class="in" id="dPaid" inputmode="numeric" placeholder="Trả ngay (nếu có)"><label class="chk" style="flex:0 0 auto;margin:0"><input type="checkbox" id="dAll"> Trả đủ</label></div>
+    <label class="f">Ngày</label><input type="date" class="in" id="dDate" value="${todayStr()}">
+    <label class="chk hidden" id="dKeepL"><input type="checkbox" id="dKeep" checked> <span></span></label>
+    <label class="chk hidden" id="dSaveL"><input type="checkbox" id="dSave" checked> Lưu giá mới làm giá riêng của xưởng này</label>
+    <div class="row" style="margin-top:14px"><button class="btn" id="dNo">Thôi</button><button class="btn pri" id="dOk" style="flex:2">✓ Ghi vào sổ</button></div>`);
+  const calc = () => {
+    let qty = 0, money = 0, kho = 0, left = 0;
+    gs.forEach(g => { const n = g.rows.reduce((a, x) => a + got[x.id], 0); qty += n; money += Math.round(n * price[g.code]);
+      $(`[data-dsum="${CSS.escape(g.code)}"]`).textContent = `${fmtNum(n)} × ${fmtMoney(price[g.code])} = ${fmtMoney(n * price[g.code])}`; });
+    rows.forEach(x => { kho += Math.max(0, got[x.id] - x.don); left += Math.max(0, soanNeed(x) - got[x.id]); });
+    const paid = $('#dAll').checked ? money : Math.min(money, parseMoney($('#dPaid').value));
+    $('#dTot').innerHTML = `<div class="tot"><span>Tổng</span><b>${fmtQty(qty)} · ${fmtMoney(money)}</b></div><div class="tot debt"><span>Ghi nợ thêm</span><b>${fmtMoney(money - paid)}</b></div>
+      <div class="tot"><span>Cộng vào kho</span><b>${fmtQty(kho)}</b></div>${qty - kho ? `<div class="mini">${fmtQty(qty - kho)} còn lại là hàng của đơn đã in, đóng gói đi luôn nên không cộng kho.</div>` : ''}`;
+    $('#dKeepL').classList.toggle('hidden', !left); $('#dKeepL span').textContent = `Giữ ${fmtQty(left)} chưa lấy được lại danh sách để lấy chỗ khác`;
+    $('#dSaveL').classList.toggle('hidden', !gs.some(g => price[g.code] && effPrice(xn, g.code) && price[g.code] !== effPrice(xn, g.code)));
+    return { qty, left };
+  };
+  calc();
+  $$('[data-dgot]').forEach(el => { el.onfocus = () => setTimeout(() => { try { el.select(); } catch (e) {} }, 0); el.oninput = () => { got[el.dataset.dgot] = parseMoney(el.value); calc(); }; });
+  $$('[data-dprice]').forEach(el => { el.oninput = () => { price[el.dataset.dprice] = parseMoney(el.value); calc(); }; el.onblur = () => { el.value = moneyIn(price[el.dataset.dprice]); }; });
+  $('#dPaid').oninput = calc; $('#dPaid').onblur = () => { $('#dPaid').value = moneyIn(parseMoney($('#dPaid').value)); };
+  $('#dAll').onchange = () => { $('#dPaid').disabled = $('#dAll').checked; calc(); };
+  $('#dNo').onclick = closeSheet;
+  $('#dOk').onclick = async () => {
+    const t = calc(); if (!t.qty) { toast('Chưa có số lượng nào lấy được.'); return; }
+    const no = gs.find(g => g.rows.some(x => got[x.id]) && !price[g.code]); if (no) { toast('Chưa có giá cho ' + no.code + '.'); return; }
+    const savePrices = {}; gs.forEach(g => { const tp = effPrice(xn, g.code); if (price[g.code] && (!tp || (tp !== price[g.code] && $('#dSave').checked))) savePrices[g.code] = price[g.code]; });
+    $$('#sheet .btn').forEach(b => b.disabled = true); $('#dOk').innerHTML = '<span class="spin"></span> Đang ghi…';
+    try {
+      const r = await soanCall({ op: 'done', xuong: xn, date: $('#dDate').value, items: rows.map(x => ({ id: x.id, can: x.can, got: got[x.id] })), prices: price, savePrices, paid: parseMoney($('#dPaid').value), paidAll: $('#dAll').checked, keep: $('#dKeep').checked });
+      closeSheet(); toast('✅ Đã ghi sổ – ' + r.summary + (r.left ? ` · còn ${fmtNum(r.left)} cái chờ lấy` : ''), 6000); loadInit().catch(() => {});
+    } catch (e) { $$('#sheet .btn').forEach(b => b.disabled = false); if ($('#dOk')) $('#dOk').textContent = '✓ Ghi vào sổ'; }
+  };
+}
+
+/* =========================================================
    THEO NGÀY
    ========================================================= */
 $('#dPrev').onclick = () => loadDay(addDays(S.day, -1));
@@ -1603,7 +2034,7 @@ function addSpendForm() {
 }
 
 /* ---- Tab con: Tồn kho theo SKU (mã + màu + size). Tiền = tồn × Giá chung của mã SP ở Hàng & giá.
-   Tiện ích trên VPS tự trừ theo các lượt in ShipXanh lúc 9h và 20h; hàng hoàn / đơn hủy thì bấm tay cộng lại. ---- */
+   Bấm nút thì tiện ích trên VPS trừ theo các lượt in ShipXanh mới (không còn chạy theo giờ); hàng hoàn / đơn hủy thì bấm tay cộng lại. ---- */
 const fmtShortM = n => n ? fmtShort(n) : '0đ';
 const stockPrice = code => listPrice(defList(), code);
 const LOW_STOCK = 2;
@@ -1656,20 +2087,21 @@ function renderStock(head, sk) {
       <small class="mini" style="display:block;margin-top:4px">Giá lấy theo ${esc(defList() || 'giá chung')} ở tab 👕 Hàng &amp; giá.</small></div>`;
 
   // Tự trừ kho ShipXanh
-  h += `<div class="card"><div class="mrow" style="align-items:center"><b style="color:var(--ink)">🤖 Tự trừ kho theo ShipXanh</b>
+  h += `<div class="card"><div class="mrow" style="align-items:center"><b style="color:var(--ink)">🤖 Trừ kho theo ShipXanh</b>
       <span style="color:${kx.start ? 'var(--teal)' : 'var(--muted)'};font-weight:700">${kx.start ? 'ĐANG BẬT' : 'CHƯA BẬT'}</span></div>`;
   if (kx.start) {
-    h += `<small class="mini" style="display:block">Mỗi ngày lúc ${(kx.slots || [9, 20]).map(x => x + 'h').join(' và ')}, VPS mở ShipXanh, đọc các lượt in mới (từ ${new Date(kx.start).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}) rồi trừ kho. Mỗi lượt in chỉ trừ 1 lần.</small>`;
+    h += `<small class="mini" style="display:block">Chỉ chạy khi bấm nút, không tự chạy theo giờ. VPS mở ShipXanh, đọc các lượt in mới (từ ${new Date(kx.start).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}) rồi trừ kho. Mỗi lượt in chỉ trừ 1 lần.</small>`;
   } else {
-    h += `<small class="mini" style="display:block">Cách bật: <b>1.</b> Bấm <b>📥 Lấy SKU từ ShipXanh</b> để có sẵn danh sách SKU. <b>2.</b> Gõ số đang tồn cho từng SKU (bấm ✏️). <b>3.</b> Bấm <b>▶️ Bắt đầu tự trừ</b> – chỉ các lượt in sau lúc đó mới bị trừ.</small>`;
+    h += `<small class="mini" style="display:block">Cách bật: <b>1.</b> Bấm <b>📥 Lấy SKU từ ShipXanh</b> để có sẵn danh sách SKU. <b>2.</b> Gõ số đang tồn cho từng SKU (bấm ✏️). <b>3.</b> Bấm <b>▶️ Bắt đầu trừ kho</b> – chỉ các lượt in sau lúc đó mới bị trừ.</small>`;
   }
   h += `<div class="mini" style="margin-top:6px">${vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + (kx.lastPoll ? agoText(kx.lastPoll) : '(chưa lần nào)') + ' – kiểm tra Chrome trên VPS'}</div>`;
   if (last) h += `<div class="mini" style="margin-top:2px;color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần chạy gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>`;
   if (waiting) h += `<div class="mini" style="margin-top:2px;color:var(--pri)">⏳ Đang chờ VPS làm (1–3 phút)…</div>`;
   h += `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">` +
     (kx.start ? `<button class="btn pri sm" id="kxRun" style="flex:1">🔄 Trừ kho ngay</button>` : '') +
+    `<button class="btn sm" id="kxSoan" style="flex:1">🧺 Hàng cần lấy</button>` +
     `<button class="btn sm" id="kxSeed" style="flex:1">📥 Lấy SKU từ ShipXanh</button>` +
-    (!kx.start && ed ? `<button class="btn pri sm" id="kxStart" style="flex:1">▶️ Bắt đầu tự trừ</button>` : '') + `</div>`;
+    (!kx.start && ed ? `<button class="btn pri sm" id="kxStart" style="flex:1">▶️ Bắt đầu trừ kho</button>` : '') + `</div>`;
   if ((kx.tasks || []).length) h += `<details style="margin-top:8px"><summary class="mini">Các lượt in đã xử lý</summary>${kx.tasks.map(t =>
       `<div class="mrow mini"><span>#${esc(t.id)} · in ${esc(t.created)} · ${t.orders} đơn</span><span style="color:${/^Lỗi/.test(t.result) ? 'var(--red)' : 'var(--muted)'}">${esc(t.result)}</span></div>`).join('')}</details>`;
   h += `</div>`;
@@ -1716,11 +2148,12 @@ function renderStock(head, sk) {
   };
   const kr = $('#kxRun'); if (kr) kr.onclick = () => kxCall(kr, {}, 'Đã gửi lệnh. VPS sẽ trừ kho trong 1–3 phút.');
   $('#kxSeed').onclick = () => kxCall($('#kxSeed'), { seed: true }, 'Đã gửi lệnh. VPS sẽ đọc 12 lượt in gần nhất để lấy SKU (2–5 phút).');
+  $('#kxSoan').onclick = () => go('soan');
   const ks = $('#kxStart');
   if (ks) ks.onclick = async () => {
-    if (!confirm('Bắt đầu tự trừ kho từ BÂY GIỜ?\n\nCác lượt in ShipXanh tạo sau lúc này sẽ tự trừ vào kho. Anh đã gõ đủ số tồn cho các SKU chưa?')) return;
+    if (!confirm('Bắt đầu trừ kho từ BÂY GIỜ?\n\nCác lượt in ShipXanh tạo sau lúc này sẽ trừ vào kho mỗi khi bấm Check đơn. Anh đã gõ đủ số tồn cho các SKU chưa?')) return;
     ks.disabled = true;
-    try { await api('kxStart', {}); toast('✅ Đã bật tự trừ kho.'); await loadMoney(true); } catch (e) { toast(e.message); ks.disabled = false; }
+    try { await api('kxStart', {}); toast('✅ Đã bật trừ kho.'); await loadMoney(true); } catch (e) { toast(e.message); ks.disabled = false; }
   };
   $('#skIn').onclick = () => stockInForm();
   $('#skAdd').onclick = () => addSkuForm();
@@ -2790,11 +3223,12 @@ async function openInvoiceMenu(name, date) {
 
 function showInvoice(canvases, title, mark) {
   const urls = canvases.map(cv => cv.toDataURL('image/png'));
-  openSheet(`<h2 style="font-size:18px">🧾 ${canvases.length > 1 ? canvases.length + ' trang' : 'Phiếu'} đã sẵn sàng</h2>
+  openSheet(`<h2 style="font-size:18px">🧾 ${canvases.length > 1 ? canvases.length + ' ' + (mark?.unit || 'trang') : 'Phiếu'} đã sẵn sàng</h2>
     <div class="mini" style="margin-bottom:8px">Bấm “Gửi” để gửi qua Zalo/Messenger, hoặc giữ ngón tay lên ảnh để lưu.</div>
     ${urls.map(u => `<img src="${u}" style="width:100%;border:1px solid var(--line);border-radius:8px;margin-bottom:10px">`).join('')}
     <div id="ivSent"></div>
     <button class="btn pri big" id="ivShare">${mark ? '📤 Gửi cho xưởng (Zalo…)' : '📤 Gửi / Lưu ảnh'}</button>
+    ${mark?.text ? '<button class="btn big" id="ivText" style="margin-top:8px">📋 Chép chữ để dán Zalo</button>' : ''}
     ${mark ? '<button class="btn big" id="ivMark" style="margin-top:8px">✓ Đánh dấu đã gửi (gửi cách khác)</button>' : ''}
     <button class="btn big ghost" id="ivBack" style="margin-top:8px">Đóng</button>`);
   $('#ivBack').onclick = closeSheet;
@@ -2802,12 +3236,15 @@ function showInvoice(canvases, title, mark) {
   showSent();
   const doMark = async () => {
     if (!mark) return;
-    try { const r = await api('markSent', { kind: mark.kind, key: mark.key, xuong: mark.xuong });
+    try { const r = mark.save ? await mark.save() : await api('markSent', { kind: mark.kind, key: mark.key, xuong: mark.xuong });
       mark.sent = { time: r.time, user: S.user }; showSent(); toast('✅ Đã đánh dấu: đã gửi ' + mark.xuong);
       if ($('#ivMark')) $('#ivMark').remove(); mark.done && mark.done(mark.sent); }
     catch (e) { toast('Chưa đánh dấu được: ' + e.message); }
   };
   if ($('#ivMark')) $('#ivMark').onclick = doMark;
+  if ($('#ivText')) $('#ivText').onclick = async () => {
+    try { await navigator.clipboard.writeText(mark.text); toast('Đã chép. Dán vào Zalo, gửi xong bấm “Đánh dấu đã gửi”.', 4500); } catch (e) { shareText(mark.text, 'Phiếu soạn hàng'); }
+  };
   $('#ivShare').onclick = async () => {
     const safe = title.replace(/[^\p{L}\p{N} _-]/gu, '').trim();
     const files = await Promise.all(canvases.map((cv, i) => new Promise(r => cv.toBlob(b => r(new File([b], safe + (canvases.length > 1 ? ' - trang ' + (i + 1) : '') + '.png', { type: 'image/png' })), 'image/png'))));
