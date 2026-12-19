@@ -427,7 +427,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19f';
+const BUILD = '2026-12-19g';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1383,16 +1383,21 @@ function skuCS(x) {
   const v = skuVariant(x), at = v.lastIndexOf(',');
   return at > 0 ? { color: v.slice(0, at).trim(), size: v.slice(at + 1).trim() } : { color: '', size: v };
 }
+/** "2XL: 76-87kg", "Freesize (40-65kg)" → bỏ phần cân nặng cho gọn */
+const sizeShort = s => s.replace(/[\s:,(\-–]*(từ\s*)?\d+\s*(kg)?\s*(-|–|đến)\s*\d+\s*kg.*$/i, '').replace(/^size\s+/i, '').trim() || s;
 const SIZE_ORD = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', 'XXXL', '3XL', '4XL', '5XL', '6XL'];
 function sizeCmp(a, b) {
-  const i = SIZE_ORD.indexOf(a.toUpperCase()), j = SIZE_ORD.indexOf(b.toUpperCase());
+  const i = SIZE_ORD.indexOf(sizeShort(a).toUpperCase()), j = SIZE_ORD.indexOf(sizeShort(b).toUpperCase());
   return i >= 0 && j >= 0 ? i - j : i >= 0 ? -1 : j >= 0 ? 1 : a.localeCompare(b, 'vi', { numeric: true });
 }
 /** Xếp các SKU của một mã thành bảng size × màu: {colors, sizes, at(màu, size) → các dòng} */
 function soanGrid(rows) {
-  const colors = [], sizes = [], cell = {};
+  const colors = [], sizes = [], cell = {}, seen = {};
+  // Cùng màu mà có 2 size chỉ khác cân nặng → giữ nguyên chữ dài, kẻo gộp nhầm
+  const clash = rows.some(x => { const c = skuCS(x), k = norm(c.color) + '|' + norm(sizeShort(c.size)), old = seen[k]; seen[k] = x.key; return old && old !== x.key; });
   rows.forEach(x => {
-    const c = skuCS(x), k = norm(c.color) + '|' + norm(c.size);
+    const c = skuCS(x); if (!clash) c.size = sizeShort(c.size);
+    const k = norm(c.color) + '|' + norm(c.size);
     if (!colors.some(y => norm(y) === norm(c.color))) colors.push(c.color);
     if (!sizes.some(y => norm(y) === norm(c.size))) sizes.push(c.size);
     (cell[k] = cell[k] || []).push(x);
