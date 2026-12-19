@@ -427,7 +427,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19d';
+const BUILD = '2026-12-19f';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1456,29 +1456,63 @@ function soanDivide(key) {
 /* ---- Phiếu soạn: mỗi mã một bảng size × màu, không có giá ---- */
 const colorLab = c => !c ? 'SỐ LƯỢNG' : /^m[àa]u\s/i.test(c) ? c.toUpperCase() : 'MÀU ' + c.toUpperCase();
 const sizeLab = s => /^(size|free)/i.test(s) || s.length > 5 ? s.toUpperCase() : 'SIZE ' + s.toUpperCase();
+/** Bản chữ, mỗi mã một dòng: "AG23 áo gió bomber: Ghi: M × 5, Đen: L × 3, Be: L × 2, tổng 10c" */
 function soanText(xn, rows) {
   return [`SOẠN HÀNG ${fmtDate(todayStr())} – ${xn}`].concat(...soanCodes(rows).map(g => {
     const t = soanGrid(g.rows), q = (c, s) => soanPcs(t.at(c, s));
-    return ['', `${g.key}: ${fmtNum(g.pcs)} cái`].concat(t.colors.map(c => `- ${c ? c + ': ' : ''}${t.sizes.filter(s => q(c, s)).map(s => `${s} × ${fmtNum(q(c, s))}`).join(', ')}`));
+    const parts = t.colors.map(c => {
+      const ss = t.sizes.filter(s => q(c, s)), one = c && ss.length === 1 && /^free/i.test(ss[0]);   // freesize thì khỏi ghi size
+      return one ? `${c} × ${fmtNum(q(c, ss[0]))}` : (c ? c + ': ' : '') + ss.map(s => `${s} × ${fmtNum(q(c, s))}`).join(', ');
+    });
+    return ['', `${(g.key + ' ' + (g.name || '').toLowerCase()).trim()}: ${parts.join(', ')}, tổng ${fmtNum(g.pcs)}c`];
   })).join('\n');
 }
-function soanSlip(xn) {
+/** Ảnh lớn của sản phẩm để in vào phiếu. Không có / không tải được → ảnh nhỏ, hoặc null. */
+const prodImg = {};
+async function loadProdImg(code) {
+  const p = prodOf(code); if (!p || !p.img) return null;
+  if (prodImg[code] && prodImg[code].id === p.img) return prodImg[code].im;
+  const open = async src => { const im = new Image(); im.src = src; await im.decode(); return im; };
+  try { const f = await api('file', { id: p.img }), im = await open(`data:${f.mime};base64,${f.base64}`); prodImg[code] = { id: p.img, im }; return im; }
+  catch (e) { try { return thumbOf(code) ? await open(thumbOf(code)) : null; } catch (e2) { return null; } }
+}
+async function soanSlip(xn) {
   const rows = (S.soan?.items || []).filter(x => x.xuong === xn && x.can > 0); if (!rows.length) return;
   const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0];
-  showInvoice(soanCodes(rows).map(g => drawSoanTable(xn, g)), `Soan hang ${xn} ${fmtDate(todayStr())}`, {
+  const gs = soanCodes(rows);
+  openSheet('<h2 style="font-size:18px">🧾 Đang làm bảng…</h2><div class="loading" id="soWait"><span class="spin"></span></div>');
+  const imgs = await Promise.all(gs.map(g => loadProdImg(g.code)));
+  if (!$('#soWait')) return;                                     // đã đóng trong lúc chờ
+  showInvoice(gs.map((g, i) => drawSoanTable(xn, g, imgs[i])), `Soan hang ${xn} ${fmtDate(todayStr())}`, {
     xuong: xn, sent: sentAt ? { time: sentAt } : null, text: soanText(xn, rows), unit: 'bảng',
     save: () => soanCall({ op: 'sent', items: rows.map(x => ({ id: x.id, qty: x.can })) }, true)
   });
+  const no = gs.filter(g => g.code && !prodOf(g.code)?.img);
+  if (no.length) {
+    $('#ivSent').insertAdjacentHTML('afterend', `<div class="note w" style="margin-bottom:8px">Chưa có ảnh, bấm để thêm (lần sau có sẵn):<div class="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${no.map(g => `<button class="btn sm" data-noimg="${esc(g.code)}">📷 ${esc(g.code)}</button>`).join('')}</div></div>`);
+    $$('[data-noimg]').forEach(b => b.onclick = () => productForm(prodOf(b.dataset.noimg), () => soanSlip(xn)));
+  }
 }
-function drawSoanTable(xn, g) {
+function drawSoanTable(xn, g, img) {
   const t = soanGrid(g.rows), flip = t.colors.length > 6 && t.sizes.length < t.colors.length;   // nhiều màu quá thì xoay bảng cho vừa điện thoại
   const cols = flip ? t.sizes : t.colors, rows = flip ? t.colors : t.sizes;
   const colL = flip ? sizeLab : colorLab, rowL = flip ? colorLab : sizeLab, q = (r, c) => soanPcs(flip ? t.at(r, c) : t.at(c, r));
-  const sans = 'Arial, Helvetica, sans-serif', M = 30, top = 92, rh = 84, cv = document.createElement('canvas'), x = cv.getContext('2d');
+  const sans = 'Arial, Helvetica, sans-serif', M = 30, rh = 84, cv = document.createElement('canvas'), x = cv.getContext('2d');
   const wide = (s, f) => { x.font = f; return Math.ceil(x.measureText(s).width); };
   const hf = `bold 34px ${sans}`, w0 = Math.max(220, wide(g.key, `bold 44px ${sans}`) + 40, ...rows.map(r => wide(rowL(r), hf) + 40));
   const ws = cols.map(c => Math.max(160, wide(colL(c), hf) + 36)), wt = 190;
-  const W = M * 2 + Math.max(700 - M * 2, w0 + ws.reduce((a, b) => a + b, 0) + wt), tw = w0 + ws.reduce((a, b) => a + b, 0) + wt, H = top + rh * (rows.length + 1) + M;
+  // Ít cột thì giãn bảng ra cho bằng phần ảnh + tên phía trên
+  const add = Math.max(0, 860 - w0 - ws.reduce((a, b) => a + b, 0) - wt) / ws.length; ws.forEach((v, i) => { ws[i] = v + add; });
+  const tw = w0 + ws.reduce((a, b) => a + b, 0) + wt, W = Math.ceil(tw + M * 2);
+  let iw = 0, ih = 0; if (img) { const k = Math.min(300 / img.width, 320 / img.height); iw = Math.round(img.width * k); ih = Math.round(img.height * k); }
+  const nx = M + (iw ? iw + 30 : 0), nw = W - M - nx, title = (g.name || g.key).toUpperCase();
+  let fs = 54, lines = [];
+  for (; fs >= 30; fs -= 4) {                                     // tên dài thì xuống dòng, nhỏ dần, tối đa 3 dòng
+    x.font = `bold ${fs}px ${sans}`; lines = [''];
+    title.split(/\s+/).forEach(w => { const l = lines[lines.length - 1], s = l ? l + ' ' + w : w; if (!l || x.measureText(s).width <= nw) lines[lines.length - 1] = s; else lines.push(w); });
+    if (lines.length <= 3 && lines.every(l => x.measureText(l).width <= nw)) break;
+  }
+  const headH = Math.max(ih, lines.length * fs * 1.2 + 60), top = Math.round(M + headH + 24), H = top + rh * (rows.length + 1) + M;
   cv.width = W; cv.height = H;
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
   const txt = (s, cx, cy, font, color, maxW, align = 'center') => {
@@ -1486,7 +1520,10 @@ function drawSoanTable(xn, g) {
     while (maxW && x.measureText(s).width > maxW && size > 14) { size--; x.font = font.replace(/\d+px/, size + 'px'); }
     x.fillText(s, cx, cy);
   };
-  txt(`${xn} · ${fmtDate(todayStr())}${g.name ? ' · ' + g.name : ''}`, M, 50, `30px ${sans}`, '#333', W - 2 * M, 'left');
+  if (iw) { x.drawImage(img, M, M, iw, ih); x.strokeStyle = '#999'; x.lineWidth = 2; x.strokeRect(M, M, iw, ih); }
+  const ty = M + (headH - lines.length * fs * 1.2 - 60) / 2;
+  lines.forEach((l, i) => txt(l, nx, ty + fs * 1.2 * (i + .5), `bold ${fs}px ${sans}`, '#000', nw, 'left'));
+  txt(`${xn} · ${fmtDate(todayStr())}`, nx, ty + lines.length * fs * 1.2 + 36, `30px ${sans}`, '#444', nw, 'left');
   const x0 = M, xt = M + tw - wt, bot = top + rh * (rows.length + 1);
   x.fillStyle = '#e3edf8'; x.fillRect(x0, top, tw, rh);
   x.fillStyle = '#fff1d6'; x.fillRect(xt, top + rh, wt, rh * rows.length);
@@ -2619,7 +2656,7 @@ async function saveLP() {
 }
 
 /** Thêm / sửa sản phẩm: ảnh, mã, tên, nhóm, đơn vị, giá chung. */
-function productForm(p) {
+function productForm(p, after) {
   const isNew = !p;
   const F = { photo: null, thumb: '', removePhoto: false };
   const groups = [...new Set((S.data.products || []).map(x => x.group))];
@@ -2682,7 +2719,7 @@ function productForm(p) {
       closeSheet(); await loadInit();
       // ảnh vừa chụp: nhớ luôn trên máy với mã file mới
       const np = prodOf(body.code); if (np && np.img && F.thumb) { TH[np.code] = { id: np.img, data: F.thumb }; store.set('th_' + np.code, JSON.stringify(TH[np.code])); }
-      toast(isNew ? 'Đã thêm ' + body.code + ' ' + name + '.' : 'Đã lưu ' + body.code + '.'); renderGia();
+      toast(isNew ? 'Đã thêm ' + body.code + ' ' + name + '.' : 'Đã lưu ' + body.code + '.'); if (after) after(); else renderGia();
     } catch (e) { bad(e.message); btn.disabled = false; btn.textContent = isNew ? 'Thêm sản phẩm' : 'Lưu'; }
   };
   if ($('#ppDel')) $('#ppDel').onclick = async () => {
