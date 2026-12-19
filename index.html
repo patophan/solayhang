@@ -98,7 +98,7 @@
   .skbox { margin-top: 8px; padding: 8px 9px; border-radius: 10px; background: var(--teal-l); }
   .skbox .cl { font-weight: 700; font-size: 13.5px; margin: 6px 0 3px; }
   .skbox .cl:first-child { margin-top: 0; }
-  .skgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+  .skgrid { align-items: end; display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
   .skgrid label { display: block; text-align: center; font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
   .skgrid label small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
   .skgrid .in { text-align: center; font-size: 16px; font-weight: 700; padding: 8px 2px; }
@@ -406,7 +406,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19a';
+const BUILD = '2026-12-19b';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -775,6 +775,11 @@ function renderSkus(l, i) {
     let g = groups.find(y => y.k === norm(color)); if (!g) groups.push(g = { k: norm(color), color, rows: [] });
     g.rows.push({ x, size });
   });
+  // Mã freesize (mỗi màu 1 cỡ) → xếp các màu cạnh nhau cho gọn
+  if (groups.length > 1 && groups.every(g => g.rows.length === 1)) {
+    const rows = groups.map(g => ({ x: g.rows[0].x, size: g.color || g.rows[0].size }));
+    groups.splice(0, groups.length, { k: '', color: '', rows });
+  }
   const st = skStatus(l);
   return `<div class="skbox">${groups.map(g => `${g.color ? `<div class="cl">${esc(g.color)}</div>` : ''}<div class="skgrid"${g.color ? '' : ' style="margin-top:6px"'}>${g.rows.map(({ x, size }) =>
       `<label title="${esc(x.sku)}">${esc(size)}<input class="in${l.stock[x.key] ? ' has' : ''}" data-sq="${esc(x.key)}" data-i="${i}" inputmode="numeric" autocomplete="off" value="${l.stock[x.key] || ''}" placeholder="0"><small>tồn ${fmtNum(x.qty)}</small></label>`).join('')}</div>`).join('')}
