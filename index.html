@@ -80,6 +80,14 @@
   .hm h3 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
   .hm h3 small { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 13px; }
   .hm.bad { border: 1.5px solid var(--red); } .hm.bad h3 { color: var(--red); }
+  .lwhd { display: flex; width: 100%; align-items: center; gap: 10px; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+  .lwhd .t { flex: 1; min-width: 0; font-weight: 700; font-size: 17px; }
+  .lwhd .t small { display: block; font-weight: 400; font-size: 13.5px; color: var(--muted); }
+  .lwhd .ar { font-size: 18px; color: var(--muted); }
+  .kmr { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .kmr input { width: 24px; height: 24px; flex: none; accent-color: var(--pri); }
+  .kmr .t { flex: 1; min-width: 0; }
+  .kmsv { position: sticky; bottom: 0; background: #fff; padding: 10px 0 0; }
   .lwr { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
   .lwr:first-of-type { border-top: 0; }
   .lwr .t { flex: 1; min-width: 0; }
@@ -454,7 +462,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19h';
+const BUILD = '2026-12-19i';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -693,6 +701,8 @@ function renderHome() {
   const keep = box.querySelector('.chx') ? box.querySelector('.chx').scrollLeft : -1;
   box.innerHTML = homeLow(h) + btn + homeHuy(h, err) + homeDon(h);
   $('#checkHuy').onclick = checkHuy;
+  $('#lwHd').onclick = () => { S.lowOpen = !S.lowOpen; renderHome(); };
+  const km = $('#lwMa'); if (km) km.onclick = khoMaForm;
   const cx = box.querySelector('.chx'); if (cx) cx.scrollLeft = keep <= 0 ? cx.scrollWidth : keep;   // ngày mới nhất ở bên phải
   box.querySelectorAll('[data-hycp]').forEach(b => b.onclick = () => homeCopy(b.dataset.hycp));
   box.querySelectorAll('[data-hyok]').forEach(b => b.onclick = async () => {
@@ -725,17 +735,32 @@ function homeLow(h) {
   const name = (c, x) => { const v = skuCS(x); return [v.color, sizeShort(v.size)].filter(Boolean).join(' '); };
   codes.forEach(c => by[c].forEach(x => { const k = c + '|' + norm(name(c, x)); full[k] = (full[k] || 0) + 1; }));
   const label = (c, x) => full[c + '|' + norm(name(c, x))] > 1 ? skuVariant(x) : name(c, x);   // 2 SKU ra cùng tên gọn → ghi đủ
-  return `<div class="card hm"><h3><span>⚠️ Sắp hết hàng</span><small>còn dưới 5 cái</small></h3>
-    ${codes.length ? codes.map(c => `<div class="lwr">${thumbHtml(c, 's')}<div class="t"><b>${esc(c)}</b>
-      <div class="lwc">${by[c].sort((a, b) => a.qty - b.qty).map(x => `<span class="${x.qty > 0 ? '' : 'z'}">${esc(label(c, x))}: <b>${x.qty > 0 ? 'còn ' + fmtNum(x.qty) : 'hết'}</b></span>`).join('')}</div></div></div>`).join('')
-      : '<div class="mini">Không có mã nào sắp hết.</div>'}</div>`;
+  const nz = h.low.filter(x => x.qty > 0).length, z = h.low.length - nz;
+  const sub = codes.length ? [nz ? nz + ' màu/size còn dưới 5 cái' : '', z ? z + ' màu/size đã hết' : ''].filter(Boolean).join(' · ') : 'Không có mã nào sắp hết';
+  return `<div class="card hm"><button class="lwhd" id="lwHd" aria-expanded="${!!S.lowOpen}"><span style="font-size:26px">⚠️</span><span class="t">Sắp hết hàng${codes.length ? ': ' + codes.length + ' mã' : ''}<small>${sub}</small></span><span class="ar">${S.lowOpen ? '▲' : '▼'}</span></button>
+    ${S.lowOpen ? `<div style="margin-top:8px">${codes.map(c => `<div class="lwr">${thumbHtml(c, 's')}<div class="t"><b>${esc(c)}</b>
+      <div class="lwc">${by[c].sort((a, b) => a.qty - b.qty).map(x => `<span class="${x.qty > 0 ? '' : 'z'}">${esc(label(c, x))}: <b>${x.qty > 0 ? 'còn ' + fmtNum(x.qty) : 'hết'}</b></span>`).join('')}</div></div></div>`).join('')}
+      <button class="btn" id="lwMa" style="width:100%;margin-top:10px">☑️ Chọn mã lấy về kho</button></div>` : ''}</div>`;
+}
+/** Ô tích: mã nào là hàng anh lấy về để kho. Chỉ các mã này mới báo sắp hết. */
+function khoMaForm() {
+  const ma = (S.home.ma || []).slice().sort((a, b) => b.on - a.on || a.code.localeCompare(b.code, 'vi', { numeric: true }));
+  openSheet(`<h2>Mã lấy về kho</h2><p class="mini" style="margin:0 0 8px">Tích những mã anh lấy về để sẵn trong kho. Chỉ các mã này mới báo sắp hết. Bỏ tích không làm đổi số tồn.</p>
+    ${ma.map(m => `<label class="kmr"><input type="checkbox" data-km="${esc(m.code)}"${m.on ? ' checked' : ''}>${thumbHtml(m.code, 's')}<span class="t"><b>${esc(m.code)}</b> <span class="mini">${esc((prodOf(m.code) || {}).name || '')}</span></span><span class="mini">tồn ${fmtNum(m.qty)}</span></label>`).join('')}
+    <div class="kmsv"><button class="btn pri big" id="kmSave">Lưu</button></div>`);
+  $('#kmSave').onclick = async () => {
+    const b = $('#kmSave'), codes = {}; b.disabled = true;
+    $$('[data-km]').forEach(i => { codes[i.dataset.km] = i.checked ? 1 : 0; });
+    try { const r = await api('khoMa', { codes }); S.home.low = r.low; S.home.ma = r.ma; store.set('home', JSON.stringify(S.home)); closeSheet(); renderHome(); toast('Đã lưu các mã lấy về kho.'); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  };
 }
 function homeDon(h) {
   const d = h.don, days = d.days || [];
   const stat = d.at ? 'check đơn ' + agoText(d.at) : '';
   const why = d.err ? 'Lần check đơn gần nhất bị lỗi: ' + d.err : '';
   let body = '';
-  if (days.length) {
+  if (days.some(x => x.n)) {
     const max = Math.max(1, ...days.map(x => x.n)), dm = s => s.slice(8) + '/' + s.slice(5, 7);
     const sum = days.reduce((a, x) => a + x.n, 0), can = days.reduce((a, x) => a + x.c, 0);
     const all = `${dm(days[0].d)}–${dm(days[days.length - 1].d)}: ${fmtNum(sum)} đơn, trong đó ${fmtNum(can)} đơn hủy`;
@@ -743,10 +768,10 @@ function homeDon(h) {
       <div class="chx"><div class="chb">${days.map(x => { const t = `${dm(x.d)}: ${fmtNum(x.n)} đơn, trong đó ${fmtNum(x.c)} đơn hủy`;
         return `<button data-chd="${esc(t)}" aria-label="${esc(t)}"><b>${fmtNum(x.n)}</b><i style="height:${x.n ? Math.max(2, Math.round(x.n / max * 168)) : 0}px"></i></button>`; }).join('')}</div>
       <div class="chd">${days.map(x => `<span class="${x.d === h.today ? 'now' : ''}">${dm(x.d)}</span>`).join('')}</div></div>
-      <p class="mini" style="margin:8px 0 0">Tính theo ngày in đơn, cộng từ các lần bấm Check đơn ShipXanh. Đơn hủy là đơn đã in, đóng gói rồi mới bị hủy.</p>`;
+      <p class="mini" style="margin:8px 0 0">30 ngày gần nhất, tính theo ngày in đơn. Đơn mới vào biểu đồ mỗi khi bấm Check đơn ShipXanh.</p>`;
   }
   return `<div class="card hm wide"><h3><span>📊 Đơn hàng từng ngày</span><small>${esc(stat)}</small></h3>${body}
-    ${why ? `<div class="note w">${esc(why)}</div>` : days.length ? '' : '<div class="mini">Chưa có số. Vào Soạn hàng, bấm Check đơn ShipXanh thì số đơn trong ngày sẽ vào đây.</div>'}</div>`;
+    ${why ? `<div class="note w">${esc(why)}</div>` : days.some(x => x.n) ? '' : '<div class="mini">Chưa có số. Vào Soạn hàng, bấm Check đơn ShipXanh thì số đơn trong ngày sẽ vào đây.</div>'}</div>`;
 }
 
 /* =========================================================
