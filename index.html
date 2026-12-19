@@ -75,6 +75,32 @@
   .tiles.one .tile .ti { font-size: 44px; }
   .example { background: var(--pri-l); border-radius: 12px; padding: 12px 14px; font-size: 15px; color: #234; margin-top: 14px; }
 
+  /* Màn hình chính: hàng sắp hết, đơn từng ngày, đơn hủy */
+  #homeInfo { margin-top: 14px; }
+  .hm h3 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .hm h3 small { font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 13px; }
+  .hm.bad { border: 1.5px solid var(--red); } .hm.bad h3 { color: var(--red); }
+  .lwr { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+  .lwr:first-of-type { border-top: 0; }
+  .lwr .t { flex: 1; min-width: 0; }
+  .lwc { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .lwc span { background: var(--amber-l); border-radius: 8px; padding: 3px 8px; font-size: 14px; }
+  .lwc span.z { background: var(--red-l); }
+  .hyr { padding: 10px 0; border-top: 1px solid var(--line); }
+  .hyr .vd { font-size: 19px; font-weight: 800; letter-spacing: .04em; }
+  .chx { padding-bottom: 12px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #checkHuy { margin-bottom: 12px; flex-direction: column; gap: 2px; background: var(--red); color: #fff; }
+  #checkHuy small { font-size: 14px; font-weight: 400; }
+  .chb { display: flex; height: 190px; border-bottom: 1px solid var(--line); }
+  .chb button, .chd span { flex: 1 0 33px; max-width: 64px; min-width: 0; border: 0; background: none; padding: 0 1px; text-align: center; }
+  .chb button { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; cursor: pointer; outline-offset: -2px; }
+  .chb b { font-size: 12px; line-height: 18px; }
+  .chb i { display: block; background: var(--teal); border-radius: 4px 4px 0 0; }
+  .chb button:hover i, .chb button.on i { background: #0a4f4a; }
+  .chd { display: flex; font-size: 11.5px; color: var(--muted); padding-top: 4px; }
+  .chd .now { color: var(--ink); font-weight: 700; }
+  @media (min-width: 900px) { .hm.wide { width: min(1080px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); } }
+
   /* Ảnh sản phẩm */
   .thumb { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; background: #eef1f6; flex: none; display: flex;
     align-items: center; justify-content: center; font-size: 22px; color: #a2aabb; overflow: hidden; }
@@ -361,6 +387,7 @@
           <button class="tile t3" id="manualPay"><span class="ti">💵</span><b>Ghi trả tiền xưởng</b></button>
           <button class="tile t2" id="openSoan"><span class="ti">🧺</span><b>Soạn hàng cho xưởng<small id="soanSub" style="display:block;font-size:14px;font-weight:400;opacity:.9"></small></b></button>
         </div>
+        <div id="homeInfo"></div>
         <div class="example">
           <b>Cách ghi:</b> chọn xưởng → gõ mã (chỉ cần số, vd <b>23</b> ra AG23) → số lượng. Giá tự điền theo xưởng.
           Lấy về để tồn kho thì bấm <b>📦 Chi tiết tồn kho</b> rồi gõ số từng màu, size.
@@ -427,7 +454,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19g';
+const BUILD = '2026-12-19h';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -595,6 +622,7 @@ async function loadInit() {
   soanBadge(d.soanPcs);
   if (S.view === 'gia') renderGia();
   loadThumbs();
+  loadHome();
 }
 
 async function startApp() {
@@ -621,6 +649,7 @@ function go(v) {
   if (v !== 'tien') stopMoneyWait();
   $$('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'khach' && b.dataset.v === 'no') || (v === 'soan' && b.dataset.v === 'ghi')));
   window.scrollTo(0, 0);
+  if (v === 'ghi') loadHome();
   if (v === 'soan') loadSoan();
   if (v === 'ngay') loadDay(S.day || todayStr());
   if (v === 'no') loadDebts();
@@ -629,6 +658,96 @@ function go(v) {
   if (v === 'tien') loadMoney();
 }
 $$('nav button').forEach(b => b.onclick = () => go(b.dataset.v));
+
+/* =========================================================
+   MÀN HÌNH CHÍNH: hàng sắp hết, đơn từng ngày, đơn hủy ngang
+   ========================================================= */
+let homeT = 0, homeHuyFrom = 0;
+async function loadHome() {
+  clearTimeout(homeT);
+  if (!S.home) { try { S.home = JSON.parse(store.get('home') || 'null'); } catch (e) {} if (S.home) renderHome(); }
+  try { S.home = await api('homeShip'); store.set('home', JSON.stringify(S.home)); renderHome(); }
+  catch (e) { if (!S.home) $('#homeInfo').innerHTML = `<div class="errbox">${esc(e.message)}</div>`; return; }
+  const h = S.home;
+  if (homeHuyFrom) {
+    const bad = h.huy.err && h.huy.err.at >= homeHuyFrom, good = h.huy.last && h.huy.last.at >= homeHuyFrom;
+    if (good) { homeHuyFrom = 0; toast(h.huy.last.n ? `Có ${h.huy.last.n} đơn đã đóng gói bị hủy!` + (h.huy.last.back ? ` Đã cộng lại kho ${fmtNum(h.huy.last.back)} cái.` : '') : 'Không có đơn đã đóng gói nào bị hủy.', 5000); }
+    else if (bad && !h.huy.wait) { homeHuyFrom = 0; toast('Chưa check được: ' + h.huy.err.msg, 6000); }
+    else if (!h.huy.wait) homeHuyFrom = 0;
+  }
+  clearTimeout(homeT);
+  if (h.huy.wait && S.view === 'ghi') homeT = setTimeout(() => { if (S.view === 'ghi') loadHome(); }, 12000);
+}
+async function checkHuy() {
+  const b = $('#checkHuy'); b.disabled = true;
+  try { const t = S.home ? S.home.now : 0; await api('kxRequest', { huy: true }); homeHuyFrom = t || 1; toast('Đang xem đơn hủy trên ShipXanh, đợi 1–3 phút.', 4500); await loadHome(); }
+  catch (e) { toast(e.message, 6500); b.disabled = false; }
+}
+
+function renderHome() {
+  const h = S.home, box = $('#homeInfo'); if (!h || !box) return;
+  const hy = h.huy, n = hy.items.length, err = hy.err && (!hy.last || hy.err.at > hy.last.at) ? hy.err : null;
+  const sub = hy.wait ? 'Đang xem trên ShipXanh… (1–3 phút)' : err ? 'Lần check gần nhất bị lỗi, bấm lại' : n ? `Có ${n} đơn cần lấy ra, đừng giao` :
+    hy.last ? `Không có đơn nào bị hủy · xem ${agoText(hy.last.at)}` : 'Bấm trước khi giao hàng cho shipper';
+  const btn = `<button class="btn big" id="checkHuy"${hy.wait ? ' disabled' : ''}>🚫 Check đơn hủy ngang<small>${esc(sub)}</small></button>`;
+  const keep = box.querySelector('.chx') ? box.querySelector('.chx').scrollLeft : -1;
+  box.innerHTML = homeLow(h) + btn + homeHuy(h, err) + homeDon(h);
+  $('#checkHuy').onclick = checkHuy;
+  const cx = box.querySelector('.chx'); if (cx) cx.scrollLeft = keep <= 0 ? cx.scrollWidth : keep;   // ngày mới nhất ở bên phải
+  box.querySelectorAll('[data-hycp]').forEach(b => b.onclick = () => homeCopy(b.dataset.hycp));
+  box.querySelectorAll('[data-hyok]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api('huyTick', { id: b.dataset.hyok }); S.home.huy.items = r.items; renderHome(); toast('Đã đánh dấu xong.'); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
+  const show = b => { box.querySelectorAll('[data-chd]').forEach(x => x.classList.toggle('on', x === b)); $('#chInfo').textContent = b.dataset.chd; };
+  box.querySelectorAll('[data-chd]').forEach(b => { b.onclick = b.onfocus = () => show(b); b.onmouseenter = () => show(b); });
+}
+async function homeCopy(text) {
+  try { await navigator.clipboard.writeText(text); toast('Đã chép mã vận đơn.'); } catch (e) { toast('Không chép được, anh bấm giữ vào mã để chép.'); }
+}
+function homeHuy(h, err) {
+  const it = h.huy.items;
+  if (!it.length) return err ? `<div class="note w" style="margin:0 0 12px">Check đơn hủy bị lỗi: ${esc(err.msg)}</div>` : '';
+  return `<div class="card hm bad"><h3><span>🚫 Đã đóng gói mà bị hủy: ${it.length} đơn</span>${it.length > 1 ? `<button class="btn sm" data-hycp="${esc(it.map(x => x.track).filter(Boolean).join('\n'))}">Chép hết mã</button>` : ''}</h3>
+    ${it.map(x => `<div class="hyr"><div class="vd">${esc(x.track || 'Chưa có mã vận đơn')}</div>
+      <div>${esc(x.goods)}</div><div class="mini">${esc([x.ship, x.shop, x.at && 'hủy ' + x.at].filter(Boolean).join(' · '))}</div>
+      <div class="mini">Mã đơn ${esc(x.id)}</div>
+      ${x.kho === 'cong' ? '<div class="note" style="background:var(--teal-l);color:var(--teal)">Đã cộng lại kho</div>' : x.kho === 'tay' ? '<div class="note w">Chưa cộng kho: không chắc đơn này đã bị trừ chưa, anh xem lại tồn của mã này</div>' : '<div class="note w">Chưa trừ kho nên chưa cộng. Lần Check đơn tới trừ lượt in này xong sẽ tự cộng lại</div>'}
+      <div class="row" style="margin-top:6px">${x.track ? `<button class="btn sm" data-hycp="${esc(x.track)}">Chép mã</button>` : ''}<button class="btn sm" data-hyok="${esc(x.id)}">✓ Đã lấy hàng lại</button></div></div>`).join('')}
+    ${h.huy.last && h.huy.last.warn ? `<div class="note w">${esc(h.huy.last.warn)}</div>` : ''}
+    <p class="mini" style="margin:8px 0 0">Lấy gói hàng ra rồi thì bấm “Đã lấy hàng lại” để ẩn đơn đi.</p></div>`;
+}
+function homeLow(h) {
+  const by = {}, full = {};
+  h.low.forEach(x => { (by[x.code] = by[x.code] || []).push(x); });
+  const codes = Object.keys(by).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const name = (c, x) => { const v = skuCS(x); return [v.color, sizeShort(v.size)].filter(Boolean).join(' '); };
+  codes.forEach(c => by[c].forEach(x => { const k = c + '|' + norm(name(c, x)); full[k] = (full[k] || 0) + 1; }));
+  const label = (c, x) => full[c + '|' + norm(name(c, x))] > 1 ? skuVariant(x) : name(c, x);   // 2 SKU ra cùng tên gọn → ghi đủ
+  return `<div class="card hm"><h3><span>⚠️ Sắp hết hàng</span><small>còn dưới 5 cái</small></h3>
+    ${codes.length ? codes.map(c => `<div class="lwr">${thumbHtml(c, 's')}<div class="t"><b>${esc(c)}</b>
+      <div class="lwc">${by[c].sort((a, b) => a.qty - b.qty).map(x => `<span class="${x.qty > 0 ? '' : 'z'}">${esc(label(c, x))}: <b>${x.qty > 0 ? 'còn ' + fmtNum(x.qty) : 'hết'}</b></span>`).join('')}</div></div></div>`).join('')
+      : '<div class="mini">Không có mã nào sắp hết.</div>'}</div>`;
+}
+function homeDon(h) {
+  const d = h.don, days = d.days || [];
+  const stat = d.at ? 'check đơn ' + agoText(d.at) : '';
+  const why = d.err ? 'Lần check đơn gần nhất bị lỗi: ' + d.err : '';
+  let body = '';
+  if (days.length) {
+    const max = Math.max(1, ...days.map(x => x.n)), dm = s => s.slice(8) + '/' + s.slice(5, 7);
+    const sum = days.reduce((a, x) => a + x.n, 0), can = days.reduce((a, x) => a + x.c, 0);
+    const all = `${dm(days[0].d)}–${dm(days[days.length - 1].d)}: ${fmtNum(sum)} đơn, trong đó ${fmtNum(can)} đơn hủy`;
+    body = `<div id="chInfo" style="font-weight:700;margin-bottom:6px">${esc(all)}</div>
+      <div class="chx"><div class="chb">${days.map(x => { const t = `${dm(x.d)}: ${fmtNum(x.n)} đơn, trong đó ${fmtNum(x.c)} đơn hủy`;
+        return `<button data-chd="${esc(t)}" aria-label="${esc(t)}"><b>${fmtNum(x.n)}</b><i style="height:${x.n ? Math.max(2, Math.round(x.n / max * 168)) : 0}px"></i></button>`; }).join('')}</div>
+      <div class="chd">${days.map(x => `<span class="${x.d === h.today ? 'now' : ''}">${dm(x.d)}</span>`).join('')}</div></div>
+      <p class="mini" style="margin:8px 0 0">Tính theo ngày in đơn, cộng từ các lần bấm Check đơn ShipXanh. Đơn hủy là đơn đã in, đóng gói rồi mới bị hủy.</p>`;
+  }
+  return `<div class="card hm wide"><h3><span>📊 Đơn hàng từng ngày</span><small>${esc(stat)}</small></h3>${body}
+    ${why ? `<div class="note w">${esc(why)}</div>` : days.length ? '' : '<div class="mini">Chưa có số. Vào Soạn hàng, bấm Check đơn ShipXanh thì số đơn trong ngày sẽ vào đây.</div>'}</div>`;
+}
 
 /* =========================================================
    ẢNH SẢN PHẨM: ảnh nhỏ nhớ trên máy, ảnh lớn tải khi bấm
@@ -2076,7 +2195,7 @@ function addSpendForm() {
 }
 
 /* ---- Tab con: Tồn kho theo SKU (mã + màu + size). Tiền = tồn × Giá chung của mã SP ở Hàng & giá.
-   Bấm nút thì tiện ích trên VPS trừ theo các lượt in ShipXanh mới (không còn chạy theo giờ); hàng hoàn / đơn hủy thì bấm tay cộng lại. ---- */
+   Bấm nút thì tiện ích trên VPS trừ theo các lượt in ShipXanh mới (không còn chạy theo giờ); đơn hủy ngang cộng lại qua nút Check đơn hủy ngang, hàng hoàn thì bấm tay. ---- */
 const fmtShortM = n => n ? fmtShort(n) : '0đ';
 const stockPrice = code => listPrice(defList(), code);
 const LOW_STOCK = 2;
@@ -2248,7 +2367,7 @@ function stockInForm() {
   const F = { reason: S.lastInReason || 'Hàng hoàn', lines: [{ sku: '', qty: 1 }] };
   const draw = () => {
     openSheet(`<h2>↩️ Cộng kho</h2>
-      <div class="seg" style="margin-bottom:10px">${['Hàng hoàn', 'Đơn hủy', 'Nhập hàng'].map(r => `<button data-rs="${r}" class="${F.reason === r ? 'on' : ''}">${r}</button>`).join('')}</div>
+      <div class="seg" style="margin-bottom:10px">${['Hàng hoàn', 'Đơn hủy', 'Nhập hàng'].map(r => `<button data-rs="${r}" class="${F.reason === r ? 'on' : ''}">${r}</button>`).join('')}</div>${F.reason === 'Đơn hủy' ? '<div class="note w" style="margin:0 0 10px">Đơn đã hiện “Đã cộng lại kho” ở nút Check đơn hủy ngang thì đừng cộng nữa, kẻo cộng 2 lần.</div>' : ''}
       ${F.lines.map((l, i) => `<div style="margin-bottom:8px"><div class="row" style="gap:6px;align-items:center">
           <input class="in" data-ls="${i}" placeholder="Gõ SKU / màu / size" value="${esc(l.sku)}" autocomplete="off" style="flex:3">
           <input class="in" data-lq="${i}" inputmode="numeric" value="${l.qty}" style="flex:1;text-align:center;font-size:18px">
