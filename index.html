@@ -462,7 +462,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-19i';
+const BUILD = '2026-12-20a';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1398,6 +1398,8 @@ async function doSave(dr) {
 let soanQ = Promise.resolve(), soanPend = 0, soanTimer = null;
 const soanPcs = list => list.reduce((a, x) => a + x.can, 0);
 const soanNeed = x => Math.max(x.can, x.don);
+/** Hàng đi lấy bây giờ (không tính hàng để chiều). */
+const soanLive = () => (S.soan?.items || []).filter(x => !x.hoan);
 /** Gọi máy chủ lần lượt; chỉ vẽ lại khi đã xong hết các lần sửa đang chờ. */
 function soanCall(payload, quiet) {
   soanPend++;
@@ -1457,14 +1459,21 @@ const soanNote = x => {
 
 function renderSoan() {
   const d = S.soan; if (!d) return;
-  const items = d.items, kx = d.kx || {}, last = kx.last;
-  soanBadge(soanPcs(items));
+  const items = soanLive(), held = d.items.filter(x => x.hoan), kx = d.kx || {}, last = kx.last;
+  soanBadge(soanPcs(d.items));
   if (S.view !== 'soan') return;
   const vpsOn = kx.lastPoll && Date.now() - kx.lastPoll < 3 * 60000, waiting = kx.req && (!last || last.at < kx.req);
   let h = `<div class="card">${kx.start ? `<button class="btn pri big" id="soCheck"${waiting ? ' disabled' : ''}>${waiting ? '<span class="spin"></span> Đang đọc ShipXanh…' : '🔄 Check đơn ShipXanh'}</button>
       <div class="mini" style="margin-top:6px">Trừ kho theo các đơn đã in. Mã nào kho không đủ thì tự vào danh sách bên dưới. ${vpsOn ? '' : '<b style="color:var(--red)">Máy VPS đang không chạy.</b>'}</div>
       ${last ? `<div class="mini" style="color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>` : ''}` : '<div class="mini">Chưa bật trừ kho ShipXanh (vào 💰 Tiền → Tồn kho để bật). Vẫn thêm tay được.</div>'}
-      <button class="btn big" id="soAdd" style="margin-top:10px">＋ Thêm hàng cần lấy</button></div>`;
+      <button class="btn big" id="soAdd" style="margin-top:10px">＋ Thêm hàng cần lấy</button>
+      ${items.length ? `<button class="btn big" id="soHold" style="margin-top:10px">🌇 Để chiều lấy một thể</button>
+      <div class="mini" style="margin-top:6px">Đi lấy luôn thì không cần bấm. Để chiều thì lần Check đơn sau có đơn mới, app tự gộp chung một danh sách.</div>` : ''}</div>`;
+  if (held.length) h += `<div class="card" style="border:1.5px solid var(--teal)">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:18px">🌇 Để chiều lấy</b><b style="white-space:nowrap">${fmtQty(soanPcs(held))}</b></div>
+      <div class="mini">Chiều in đơn xong bấm Check đơn ShipXanh, hàng này tự gộp với hàng mới thiếu.</div>
+      ${soanCodes(held).map(g => `<div class="sogrp"><div class="sohd">${thumbHtml(g.code || g.key, 's')}<div class="t"><b>${esc(g.key)}</b> <span class="mini">${fmtNum(g.pcs)} cái</span><small>${g.rows.map(x => esc(skuVariant(x)) + ' × ' + fmtNum(x.can) + (x.xuong ? ' (' + esc(x.xuong) + ')' : '')).join('<br>')}</small></div></div></div>`).join('')}
+      <button class="btn big" id="soUnhold" style="margin-top:12px">↩️ Lấy luôn bây giờ</button></div>`;
   const by = {}; items.forEach(x => (by[x.xuong] = by[x.xuong] || []).push(x));
   // Mã này còn nằm ở xưởng nào khác
   const others = (key, xn) => { const m = {}; items.forEach(x => { if ((x.code || x.skuCode) === key && x.xuong !== xn && x.can) m[x.xuong] = (m[x.xuong] || 0) + x.can; });
@@ -1485,9 +1494,10 @@ function renderSoan() {
           <input class="in" data-soqty="${esc(x.id)}" inputmode="numeric" value="${x.can}" aria-label="Số lượng ${esc(x.sku)}"><button class="btn sm" data-sodel="${esc(x.id)}" aria-label="Xóa ${esc(x.sku)}">🗑</button></div>`).join('')}</div>`;
     });
     if (xn) h += `<div class="row" style="margin-top:12px"><button class="btn" data-sosend="${esc(xn)}"${live.length ? '' : ' disabled'}>📤 Gửi phiếu soạn</button><button class="btn pri" data-sodone="${esc(xn)}"${live.length ? '' : ' disabled'}>✅ Đã lấy hàng</button></div>`;
+    if (Object.keys(by).length > 1) h += `<button class="btn sm" data-sohold="${esc(xn)}" style="margin-top:10px">🌇 Để chiều lấy ${fmtQty(soanPcs(rows))} này</button>`;
     h += '</div>';
   });
-  if (!items.length) h += '<div class="empty">Không có hàng nào cần lấy.</div>';
+  if (!items.length) h += held.length ? '' : '<div class="empty">Không có hàng nào cần lấy.</div>';
   else h += `${Object.keys(by).some(n => n) ? '<button class="btn pri big" id="soClose" style="margin-bottom:10px">📒 Chốt sổ từng xưởng</button>' : ''}<div class="mini" style="text-align:center">Chưa ghi sổ nợ hay tồn kho cho tới khi bấm <b>Đã lấy hàng</b> hoặc <b>Chốt sổ</b>.<br><button class="btn ghost" id="soClear" style="color:var(--red)">Xóa hết danh sách</button></div>`;
   $('#soanBody').innerHTML = h;
 
@@ -1497,6 +1507,10 @@ function renderSoan() {
     try { const t = Date.now(); await api('kxRequest', {}); toast('Đã gửi lệnh. Đợi 1–3 phút.'); await loadSoan(true); soanWatch(t - 5000); } catch (e) { toast(e.message); c.disabled = false; }
   };
   $('#soAdd').onclick = () => soanAddForm();
+  const hold = (list, on) => soanAfter(() => soanCall({ op: 'hold', ids: list.map(x => x.id), on }).then(() => toast(on ? '🌇 Đã để chiều lấy' : '✅ Đã đưa lại danh sách đi lấy')).catch(() => {}));
+  const ho = $('#soHold'); if (ho) ho.onclick = () => { ho.disabled = true; hold(items, true); };
+  const uh = $('#soUnhold'); if (uh) uh.onclick = () => { uh.disabled = true; hold(held, false); };
+  $$('[data-sohold]').forEach(b => b.onclick = () => { b.disabled = true; hold(by[b.dataset.sohold], true); });
   const cl = $('#soClear'); if (cl) cl.onclick = async () => {
     if (await confirmBox('Xóa hết danh sách?', `Bỏ ${fmtQty(soanPcs(items))} đang cần lấy. Sổ nợ và kho không đổi.`, 'Xóa hết', true)) soanCall({ op: 'remove', ids: items.map(x => x.id) }).catch(() => {});
   };
@@ -1553,7 +1567,7 @@ function soanGrid(rows) {
  * Chia một mã cho nhiều xưởng: mỗi xưởng một bảng size × màu. Xưởng A chỉ có 8 → sửa số của A, 2 cái còn lại dồn sang B.
  */
 function soanDivide(key) {
-  const rows = (S.soan?.items || []).filter(x => (x.code || x.skuCode) === key); if (!rows.length) return;
+  const rows = soanLive().filter(x => (x.code || x.skuCode) === key); if (!rows.length) return;
   const skus = [], need = {}, plan = {}, xs = [];
   rows.forEach(x => {
     if (!need[x.key]) { need[x.key] = 0; skus.push(x); }
@@ -1626,7 +1640,7 @@ async function loadProdImg(code) {
   catch (e) { try { return thumbOf(code) ? await open(thumbOf(code)) : null; } catch (e2) { return null; } }
 }
 async function soanSlip(xn) {
-  const rows = (S.soan?.items || []).filter(x => x.xuong === xn && x.can > 0); if (!rows.length) return;
+  const rows = soanLive().filter(x => x.xuong === xn && x.can > 0); if (!rows.length) return;
   const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0];
   const gs = soanCodes(rows);
   openSheet('<h2 style="font-size:18px">🧾 Đang làm bảng…</h2><div class="loading" id="soWait"><span class="spin"></span></div>');
@@ -1694,7 +1708,7 @@ function drawSoanTable(xn, g, img) {
 
 /** Chốt sổ: xem rõ từng nhà lấy mã gì, mấy cái, bao nhiêu tiền rồi ghi một lần cho tất cả. */
 function soanCloseForm() {
-  const items = (S.soan?.items || []).filter(x => x.can > 0), by = {};
+  const items = soanLive().filter(x => x.can > 0), by = {};
   items.filter(x => x.xuong).forEach(x => (by[x.xuong] = by[x.xuong] || []).push(x));
   const xs = Object.keys(by).sort((a, b) => a.localeCompare(b, 'vi')).map(n => ({ n, on: true, rows: by[n], gs: soanCodes(by[n]), price: {} }));
   if (!xs.length) { toast('Chưa có hàng nào được xếp xưởng.'); return; }
@@ -1792,7 +1806,7 @@ function soanAddForm(F) {
 
 /** Đã lấy hàng: xem lại số lấy được + giá → ghi sổ nợ (mã + tổng số) và cộng kho phần lấy dư. */
 function soanDoneForm(xn) {
-  const rows = (S.soan?.items || []).filter(x => x.xuong === xn && soanNeed(x) > 0), gs = soanCodes(rows);
+  const rows = soanLive().filter(x => x.xuong === xn && soanNeed(x) > 0), gs = soanCodes(rows);
   const bad = gs.find(g => !g.code); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
   const got = {}, price = {}; rows.forEach(x => { got[x.id] = x.can; }); gs.forEach(g => { price[g.code] = effPrice(xn, g.code); });
   openSheet(`<h2>✅ Đã lấy hàng – ${esc(xn)}</h2><div class="mini">Xưởng thiếu mã nào thì sửa số lấy được ở đây.</div>
