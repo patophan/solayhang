@@ -474,7 +474,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-octane-con-no';
+const BUILD = '2026-12-26-octane-tra-tien';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2368,8 +2368,8 @@ function renderMoney() {
       <label class="tick"><input type="checkbox" id="incOct" ${inc.oct !== false ? 'checked' : ''}><b>🏪 Octane nợ anh</b><span>${ocOn ? 'đang trừ vào nợ' : 'không tính'}</span></label>
       <div class="row" style="margin-top:8px;align-items:center"><div class="mrow tot" style="flex:1;border:0;padding:0;margin:0"><b style="font-size:20px;color:var(--teal)">${oc ? fmtMoney(ocAmt) : 'Chưa có số'}</b></div>
         <button class="btn pri sm" id="octBtn" style="flex:0 0 auto">🔄 Cập nhật Octane</button></div>
-      ${oc && typeof oc.total === 'number' && typeof oc.paid === 'number' ? `<div class="mrow" style="margin-top:6px"><span>Tổng tiền hàng (${fmtNum(oc.orders)} đơn)</span><b>${fmtMoney(oc.total)}</b></div>
-      <div class="mrow"><span>Octane đã trả</span><b>${oc.paid ? '−' : ''}${fmtMoney(oc.paid)}</b></div>` : ''}
+      ${oc && typeof oc.cu === 'number' && typeof oc.moi === 'number' ? `<div class="mrow" style="margin-top:6px"><span>Nợ cũ</span><b>${fmtMoney(oc.cu)}</b></div>
+      <div class="mrow"><span>Tiền hàng mới</span><b>${fmtMoney(oc.moi)}</b></div>` : ''}
       ${ocAmt < 0 ? `<div class="note w" style="margin:0 0 8px">Octane đã trả dư ${fmtMoney(-ocAmt)}.</div>` : ''}
       <small>${oc ? `${ocOn ? `Đã trừ <b>${fmtMoney(ocAmt)}</b> vào tổng nợ<br>` : ''}✅ Cập nhật lúc ${atText(oc.atMs)}${oc.by === 'Tự động' ? ' (tự động)' : ''}${oc.file ? '<br>File Octane ghi số lúc ' + esc(oc.file) : ''}<br>` : ''}Không bấm thì 12h30 trưa mỗi ngày app tự cập nhật.<br>Octane trả tiền thì ghi trong file Google Sheet, trang <b>Trả tiền</b>, rồi bấm Cập nhật.</small>
       ${oc && oc.err ? `<div class="note w" style="margin:8px 0 0">Lần cập nhật gần nhất bị lỗi, đang giữ số cũ: ${esc(oc.err)}</div>` : ''}</div>`;
