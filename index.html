@@ -471,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-dem-lai-0';
+const BUILD = '2026-12-26-nhac-tele-2';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2191,9 +2191,11 @@ async function openTele() {
     }
     b.innerHTML = `<div class="mini" style="font-size:14px;line-height:1.6">1. Trên Telegram tìm <b>@BotFather</b>, nhắn <b>/newbot</b>, đặt tên cho bot. BotFather gửi lại một mã.<br>2. Dán mã đó vào ô dưới.<br>3. Mở bot vừa tạo${r.bot ? ' (<b>@' + esc(r.bot) + '</b>)' : ''}, bấm <b>Start</b>.<br>4. Quay lại đây bấm <b>Kết nối</b>.</div>
       <label class="f">Mã bot</label><input class="in" id="teleTok" type="password" autocomplete="off" placeholder="${r.token ? 'đã có mã, để trống nếu giữ nguyên' : '123456789:AAH…'}">
+      <label class="f">Mã chat (chỉ điền khi dùng bot sẵn có)</label><input class="in" id="teleChat" autocomplete="off" placeholder="ví dụ 123456789">
+      <div class="mini" style="margin-top:6px">Bot đang chạy cho chương trình khác thì <b>phải điền</b> ô này. App chỉ gửi tin, không đọc tin của bot. Chưa biết mã chat thì xem trong cài đặt của chương trình đó.</div>
       <div id="teleNote">${r.need ? `<div class="note w">Mã đúng rồi. Giờ mở bot <b>@${esc(r.bot)}</b> trên Telegram, bấm <b>Start</b>, rồi bấm Kết nối lần nữa.</div>` : ''}</div>
       <button class="btn pri big" id="teleGo" style="margin-top:12px">Kết nối</button>`;
-    $('#teleGo').onclick = e => call(e.currentTarget, { op: 'connect', token: $('#teleTok').value.trim() }, '✅ Đã kết nối Telegram');
+    $('#teleGo').onclick = e => call(e.currentTarget, { op: 'connect', token: $('#teleTok').value.trim(), chat: $('#teleChat').value.trim() }, '✅ Đã kết nối Telegram');
   };
   try { draw(await api('tele', { op: 'get' })); }
   catch (e) { const b = $('#teleBox'); if (b) b.innerHTML = `<div class="errbox">${/Không rõ yêu cầu/.test(e.message) ? 'Máy chủ chưa cập nhật Code.gs bản mới.' : esc(e.message)}</div>`; }
