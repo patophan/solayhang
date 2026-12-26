@@ -471,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-octane';
+const BUILD = '2026-12-26-octane-tra';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2329,7 +2329,7 @@ function renderMoney() {
   const shopSum = shops.reduce((a, s) => a + s.available + s.settle, 0);
   const shipSum = shops.reduce((a, s) => a + s.pendingShip, 0);
   const cash = shopSum + bank;
-  const oc = d.octane, ocOn = !!oc && inc.oct !== false, ocAmt = oc ? oc.amount : 0;
+  const oc = d.octane, ocOn = !!oc && inc.oct !== false, ocPays = d.octTra || [], ocPaid = ocPays.reduce((a, x) => a + x.amount, 0), ocAmt = oc ? oc.amount - ocPaid : 0;
   const have = cash + (ocOn ? ocAmt : 0) + (inc.stock ? stock : 0) + (inc.spend ? spendSum : 0);
   const owe = d.debt + (inc.cut ? cut.total : 0);
   const diff = have - owe;
@@ -2365,7 +2365,11 @@ function renderMoney() {
       <label class="tick"><input type="checkbox" id="incOct" ${inc.oct !== false ? 'checked' : ''}><b>🏪 Octane nợ anh</b><span>${ocOn ? 'đang trừ vào nợ' : 'không tính'}</span></label>
       <div class="row" style="margin-top:8px;align-items:center"><div class="mrow tot" style="flex:1;border:0;padding:0;margin:0"><b style="font-size:20px;color:var(--teal)">${oc ? fmtMoney(ocAmt) : 'Chưa có số'}</b></div>
         <button class="btn pri sm" id="octBtn" style="flex:0 0 auto">🔄 Cập nhật Octane</button></div>
-      <small>${oc ? `${ocOn ? `Đã trừ <b>${fmtMoney(ocAmt)}</b> vào tổng nợ · ` : ''}${fmtNum(oc.orders)} đơn<br>✅ Cập nhật lúc ${atText(oc.atMs)}${oc.by === 'Tự động' ? ' (tự động)' : ''}${oc.file ? '<br>File Octane ghi số lúc ' + esc(oc.file) : ''}<br>` : ''}Không bấm thì 12h30 trưa mỗi ngày app tự cập nhật.</small>
+      ${oc ? `<div class="mrow" style="margin-top:6px"><span>Tiền hàng trong file (${fmtNum(oc.orders)} đơn)</span><b>${fmtMoney(oc.amount)}</b></div>
+      <div class="mrow"><span>Octane đã trả${ocPays.length ? ' (' + ocPays.length + ' lần)' : ''}</span><b>${ocPaid ? '−' : ''}${fmtMoney(ocPaid)}</b></div>` : ''}
+      <div class="row" style="margin:6px 0"><button class="btn sm" id="octPay">💵 Octane trả tiền</button>${ocPays.length ? '<button class="btn sm" id="octList">Xem các lần trả</button>' : ''}</div>
+      ${ocAmt < 0 ? `<div class="note w" style="margin:0 0 8px">Octane đã trả dư ${fmtMoney(-ocAmt)}.</div>` : ''}
+      <small>${oc ? `${ocOn ? `Đã trừ <b>${fmtMoney(ocAmt)}</b> vào tổng nợ<br>` : ''}✅ Cập nhật lúc ${atText(oc.atMs)}${oc.by === 'Tự động' ? ' (tự động)' : ''}${oc.file ? '<br>File Octane ghi số lúc ' + esc(oc.file) : ''}<br>` : ''}Không bấm thì 12h30 trưa mỗi ngày app tự cập nhật.</small>
       ${oc && oc.err ? `<div class="note w" style="margin:8px 0 0">Lần cập nhật gần nhất bị lỗi, đang giữ số cũ: ${esc(oc.err)}</div>` : ''}</div>`;
 
   // Tiền hàng tồn (có dấu tích)
@@ -2433,9 +2437,11 @@ function renderMoney() {
   };
   $('#incStock').onchange = e => setInc('stock', e.target.checked);
   $('#incOct').onchange = e => setInc('oct', e.target.checked);
+  $('#octPay').onclick = () => octPayForm(ocAmt);
+  const ol = $('#octList'); if (ol) ol.onclick = octPayList;
   $('#octBtn').onclick = async e => {
     const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spin"></span> Đang đọc…';
-    try { const r = await api('octane'), old = d.octane; toast('✅ Octane nợ ' + fmtMoney(r.octane.amount) + (old && old.amount !== r.octane.amount ? ' (trước là ' + fmtMoney(old.amount) + ')' : ''), 4000); }
+    try { const r = await api('octane'), old = d.octane; toast('✅ Tiền hàng Octane ' + fmtMoney(r.octane.amount) + (old && old.amount !== r.octane.amount ? ' (trước là ' + fmtMoney(old.amount) + ')' : ''), 4000); }
     catch (er) { toast(er.message, 5000); }
     await loadMoney(true);
     if (b.isConnected) { b.disabled = false; b.textContent = '🔄 Cập nhật Octane'; }
@@ -2482,6 +2488,45 @@ function renderSpends(head) {
     const s = spends.find(x => x.id === b.dataset.spdel); if (!s) return;
     if (!await confirmBox('Xóa khoản chi?', `${s.name}: ${fmtMoney(s.amount)} (${fmtDate(s.date)})`, 'Xóa', true)) return;
     try { await api('removeSpend', { id: s.id }); toast('Đã xóa ' + s.name); loadMoney(true); } catch (e) { toast(e.message); }
+  });
+}
+
+/* ---- Octane trả tiền: trừ khỏi số Octane đang nợ ---- */
+function octPayForm(owe) {
+  openSheet(`<h2>💵 Octane trả tiền</h2>
+    ${owe > 0 ? `<div class="mini" style="margin-bottom:8px">Đang nợ <b>${fmtMoney(owe)}</b> <button class="btn sm" id="opAll">Trả hết</button></div>` : ''}
+    <label class="lbl">Số tiền</label><input class="in" id="opAmt" inputmode="numeric" style="margin-bottom:8px;font-size:18px">
+    <label class="lbl">Ngày</label><input class="in" type="date" id="opDate" value="${todayStr()}" style="margin-bottom:8px">
+    <label class="lbl">Ghi chú (không bắt buộc)</label><input class="in" id="opNote" style="margin-bottom:8px">
+    <div class="note i" id="opLeft" style="display:none"></div>
+    <div class="mini">Tiền này không tự cộng vào <b>Tiền trong tài khoản</b>. Nhận chuyển khoản xong nhớ sửa lại số ở ô đó.</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="opNo">Thôi</button><button class="btn pri" id="opOk">Lưu</button></div>`);
+  const amt = $('#opAmt');
+  amt.oninput = () => {
+    const n = parseMoney(amt.value), l = $('#opLeft'); amt.value = n ? fmtNum(n) : '';
+    l.style.display = n ? '' : 'none'; l.innerHTML = owe - n < 0 ? `Trả dư <b>${fmtMoney(n - owe)}</b>` : `Còn nợ lại <b>${fmtMoney(owe - n)}</b>`;
+  };
+  const al = $('#opAll'); if (al) al.onclick = () => { amt.value = String(owe); amt.oninput(); };
+  $('#opNo').onclick = closeSheet;
+  $('#opOk').onclick = async () => {
+    const n = parseMoney(amt.value); if (!n) { toast('Gõ số tiền Octane trả.'); return; }
+    $('#opOk').disabled = true;
+    try { await api('addOctTra', { amount: n, date: $('#opDate').value, note: $('#opNote').value.trim() }); closeSheet(); toast('✅ Đã ghi Octane trả ' + fmtMoney(n)); await loadMoney(true); }
+    catch (e) { toast(e.message); const b = $('#opOk'); if (b) b.disabled = false; }
+  };
+  setTimeout(() => $('#opAmt')?.focus(), 50);
+}
+function octPayList() {
+  const l = (S.money && S.money.octTra) || [];
+  openSheet(`<h2>Các lần Octane trả</h2>${l.map(s => `<div class="mrow" style="align-items:center">
+      <span style="flex:1;min-width:0;color:var(--ink)"><b>${fmtDate(s.date)}</b><br><small style="color:var(--muted)">${[s.note, s.user].filter(Boolean).map(esc).join(' · ')}</small></span>
+      <b>${fmtMoney(s.amount)}</b><button class="btn sm red" data-opdel="${esc(s.id)}" title="Xóa" style="flex:0 0 auto">✕</button></div>`).join('')}
+    <button class="btn big" id="opClose" style="margin-top:12px">Đóng</button>`);
+  $('#opClose').onclick = closeSheet;
+  $$('[data-opdel]').forEach(b => b.onclick = async () => {
+    const s = l.find(x => x.id === b.dataset.opdel); if (!s) return;
+    if (!await confirmBox('Xóa lần trả này?', `Octane trả ${fmtMoney(s.amount)} ngày ${fmtDate(s.date)}. Xóa thì số nợ tăng lại.`, 'Xóa', true)) return;
+    try { await api('removeOctTra', { id: s.id }); toast('Đã xóa'); await loadMoney(true); } catch (e) { toast(e.message); }
   });
 }
 
