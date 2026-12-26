@@ -471,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-nhac-tele';
+const BUILD = '2026-12-26-dem-lai-0';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2656,21 +2656,26 @@ function skuSearch(q) {
 function stockEntryForm(code) {
   const F = { mode: store.get('nhapKho') === 'dem' ? 'dem' : 'them', code: code || '', q: code || '', v: {} };
   const items = () => S.money?.stockItems || [], find = k => items().find(x => x.key === k);
-  // Ô trống = không đụng tới. Đếm lại thì số 0 là hết hàng thật, nhập thêm thì 0 bỏ qua.
-  const all = () => Object.entries(F.v).filter(([k, v]) => find(k) && (F.mode === 'dem' || +v > 0)).map(([k, v]) => ({ x: find(k), n: +v }));
+  // Nhập thêm: ô trống bỏ qua. Đếm lại: mã nào đã gõ ít nhất 1 ô thì các ô trống của mã đó về 0 (blank), mã chưa gõ ô nào giữ nguyên.
+  const all = () => {
+    if (F.mode !== 'dem') return Object.entries(F.v).filter(([k, v]) => find(k) && +v > 0).map(([k, v]) => ({ x: find(k), n: +v }));
+    const cs = new Set(Object.keys(F.v).map(find).filter(Boolean).map(x => codeKey(x.code)));
+    return items().filter(x => cs.has(codeKey(x.code))).map(x => ({ x, n: +(F.v[x.key] || 0), blank: !(x.key in F.v) })).filter(o => !o.blank || o.x.qty !== 0);
+  };
   const draw = () => {
     const dem = F.mode === 'dem', list = F.code ? items().filter(x => codeKey(x.code) === codeKey(F.code)) : [];
     openSheet(`<h2>📥 Nhập hàng tồn</h2>
       <div class="seg"><button data-nm="them" class="${dem ? '' : 'on'}">＋ Nhập thêm</button><button data-nm="dem" class="${dem ? 'on' : ''}">🔢 Đếm lại</button></div>
-      <div class="mini" style="margin:6px 2px 10px">${dem ? 'Gõ số <b>đếm được thật</b>, app thay số cũ. Hết hàng thì gõ 0, ô để trống giữ nguyên.' : 'Số gõ vào được <b>cộng thêm</b> vào số đang có. Không ghi nợ xưởng.'}</div>
+      <div class="mini" style="margin:6px 2px 10px">${dem ? 'Gõ số <b>đếm được thật</b>, app thay số cũ. <b>Ô để trống tính là 0</b>. Chỉ sửa một size thì dùng nút ✏️ ngoài danh sách.' : 'Số gõ vào được <b>cộng thêm</b> vào số đang có. Không ghi nợ xưởng.'}</div>
       <input class="in" id="neQ" placeholder="Gõ mã SP (vd 24) hoặc tên…" value="${esc(F.q)}" autocomplete="off"><div id="neSg"></div>
       ${F.code ? `<div class="skbox">${skuGrid(list, F.v, 'ne')}${list.length ? '' : `<div class="mini">Kho chưa có màu/size nào của ${esc(F.code)}.</div>`}<button class="btn sm" id="neNew" style="margin-top:8px">＋ Thêm màu/size mới</button></div>` : ''}
       <div id="neSum" class="mini" style="margin-top:10px"></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="neNo">Thôi</button><button class="btn pri" id="neOk" style="flex:2"></button></div>`);
     const sum = () => {
       const l = all(), t = l.reduce((a, o) => a + o.n, 0);
-      $('#neSum').innerHTML = l.length ? l.map(({ x, n }) => `${esc(x.code)} ${esc(skuVariant(x))}: ${fmtNum(x.qty)} → <b style="color:var(--ink)">${fmtNum(dem ? n : x.qty + n)}</b>`).join('<br>') : 'Gõ xong mã này có thể gõ tiếp mã khác rồi lưu một lần.';
-      $('#neOk').textContent = !l.length ? 'Lưu' : dem ? `✓ Lưu ${l.length} màu/size` : `✓ Cộng ${fmtQty(t)} vào kho`;
+      const row = ({ x, n }) => `${esc(x.code)} ${esc(skuVariant(x))}: ${fmtNum(x.qty)} → <b style="color:var(--ink)">${fmtNum(dem ? n : x.qty + n)}</b>`, bl = l.filter(o => o.blank);
+      $('#neSum').innerHTML = l.length ? l.filter(o => !o.blank).map(row).join('<br>') + (bl.length ? `<div class="note w" style="margin-top:8px"><b>Ô để trống sẽ về 0:</b><br>${bl.map(row).join('<br>')}</div>` : '') : 'Gõ xong mã này có thể gõ tiếp mã khác rồi lưu một lần.';
+      $('#neOk').textContent = !l.length ? 'Lưu' : dem ? `✓ Lưu, còn ${fmtQty(t)}` : `✓ Cộng ${fmtQty(t)} vào kho`;
     };
     sum();
     $$('#sheet [data-nm]').forEach(e => e.onclick = () => { F.mode = e.dataset.nm; store.set('nhapKho', F.mode); draw(); });
@@ -2685,7 +2690,6 @@ function stockEntryForm(code) {
     q.onkeydown = e => { if (e.key !== 'Enter') return; const p = autoPick(q.value) || searchProducts(q.value)[0]?.p; if (p && q.value.trim()) pick(p.code); };
     if (dem) $$('#sheet [data-even]').forEach(e => e.remove()); else bindEven($('#sheet'));   // đếm lại thì phải gõ từng size, không chia đều
     $$('#sheet [data-ne]').forEach(el => {
-      if (dem) el.placeholder = '–';   // ô trống là không đếm, đừng để hiện số 0
       el.onfocus = () => setTimeout(() => { try { el.select(); } catch (e) {} }, 0);
       el.oninput = () => { const t = el.value.replace(/\D/g, ''); if (t) F.v[el.dataset.ne] = String(+t); else delete F.v[el.dataset.ne]; el.classList.toggle('has', !!t); sum(); };
     });
