@@ -150,15 +150,13 @@
   .sorow { display: flex; gap: 8px; align-items: center; padding: 6px 0 0 42px; }
   .sorow .in { width: 72px; flex: none; text-align: center; font-weight: 700; padding: 8px 4px; }
   .sorow .btn { flex: none; }
-  .tkrow { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
-  .tkrow .hd { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-  .tkrow .hd small { font-size: 13px; color: var(--muted); text-align: right; }
-  .tkrow .bs { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 6px; margin-top: 6px; }
-  .tkrow .bs .btn { padding: 11px 4px; font-size: 15px; white-space: nowrap; }
-  .tkrow .bs .btn.on { background: var(--teal); color: #fff; }
-  .tkrow .bs .btn.warn { background: var(--amber); color: #fff; }
-  .tkrow .ln { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 14px; }
-  .tkrow .ln .in { width: 76px; flex: none; text-align: center; font-weight: 700; padding: 8px 4px; }
+  .btn.exc { padding: 6px 10px; font-size: 13.5px; border-radius: 9px; margin-top: 4px; text-align: left; max-width: 100%; }
+  .btn.exc.d { background: var(--teal-l); color: var(--teal); } .btn.exc.h { background: var(--amber-l); color: var(--amber); }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 8px; padding: 13px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; text-align: left; color: var(--ink); cursor: pointer; }
+  .opt small { display: block; color: var(--muted); font-size: 13px; }
+  .opt.on { border-color: var(--teal); background: var(--teal-l); }
+  .opt .st { display: flex; align-items: center; gap: 12px; flex: none; } .opt .st b { min-width: 20px; text-align: center; }
+  .opt .st .btn { padding: 8px 15px; font-size: 18px; }
   .sotb { border-collapse: collapse; margin-top: 8px; }
   .sotb th { font-size: 13px; padding: 4px 8px; text-align: center; white-space: nowrap; }
   .sotb td { border: 1px solid var(--line); padding: 4px; text-align: center; min-width: 70px; }
@@ -473,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-tra-theo-ma';
+const BUILD = '2026-12-26-doi-size-2';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -1522,15 +1520,16 @@ async function doSave(dr) {
 let soanQ = Promise.resolve(), soanPend = 0, soanTimer = null;
 const soanPcs = list => list.reduce((a, x) => a + x.can, 0);
 const soanNeed = x => Math.max(x.can, x.don);
-/* Ô tích lúc đi lấy: nhớ trên máy này theo từng dòng { id: { got: lấy mới, doi: {SKU đưa ra: số}, edit } }, sang ngày mới tự bỏ.
-   Chỉ khi bấm Ghi vào sổ thì sổ nợ và kho mới đổi. */
-const tickAll = () => { try { const t = JSON.parse(store.get('soanTick') || '{}'); return t.d === todayStr() ? t.r || {} : {}; } catch (e) { return {}; } };
-const tickSave = r => store.set('soanTick', JSON.stringify({ d: todayStr(), r }));
-const tickDrop = ids => { const r = tickAll(); ids.forEach(id => delete r[id]); tickSave(r); };
-const doiSum = t => t ? Object.values(t.doi || {}).reduce((a, n) => a + n, 0) : 0;
-const tickHas = t => t ? t.got + doiSum(t) : 0;
+/* Mặc định món nào cũng lấy đủ. Chỉ nhớ món khác thường: { id: { doi: {SKU đưa ra: số}, ten: {SKU: tên}, het: số xưởng hết } }.
+   Nhớ trên máy này, sang ngày mới tự bỏ. Bấm Ghi vào sổ thì sổ nợ và kho mới đổi. */
+const excAll = () => { try { const t = JSON.parse(store.get('soanKhac') || '{}'); return t.d === todayStr() ? t.r || {} : {}; } catch (e) { return {}; } };
+const excSet = (id, t) => { const r = excAll(); if (t && (excDoi(t) || t.het)) r[id] = t; else delete r[id]; store.set('soanKhac', JSON.stringify({ d: todayStr(), r })); };
+const excDrop = ids => ids.forEach(id => excSet(id, null));
+const excDoi = t => t ? Object.values(t.doi || {}).reduce((x, n) => x + n, 0) : 0;
 const doiList = t => Object.entries((t && t.doi) || {}).filter(([, n]) => n > 0).map(([sku, qty]) => ({ sku, qty }));
 const soanTarget = x => x.can > 0 ? x.can : x.don;
+/** Số lấy mới ở xưởng = cần lấy − đổi − xưởng hết. */
+const soanGot = (x, t) => Math.max(0, x.can - excDoi(t) - ((t && t.het) || 0));
 /** Hàng đi lấy bây giờ (không tính hàng để chiều). */
 const soanLive = () => (S.soan?.items || []).filter(x => !x.hoan);
 /** Gọi máy chủ lần lượt; chỉ vẽ lại khi đã xong hết các lần sửa đang chờ. */
@@ -1590,9 +1589,16 @@ const soanNote = x => {
   return [x.don ? 'cho đơn ' + fmtNum(Math.min(x.don, x.can)) : '', kho ? 'vào kho ' + fmtNum(kho) : '', thieu > 0 ? `<b style="color:var(--red)">đơn còn thiếu ${fmtNum(thieu)}</b>` : ''].filter(Boolean).join(' · ');
 };
 
+/** Nút dưới mỗi màu/size: bình thường là lời mời, đã chọn thì hiện luôn kết quả. */
+function excBtn(x, t) {
+  const d = excDoi(t), h = (t && t.het) || 0;
+  const txt = [d ? '🔄 Đổi ' + (soanTarget(x) > 1 ? fmtNum(d) + ' cái ' : '') + 'bằng ' + doiList(t).map(o => esc((t.ten || {})[o.sku] || o.sku) + (soanTarget(x) > 1 ? ' × ' + fmtNum(o.qty) : '')).join(', ') : '', h ? '⚠️ Xưởng hết' + (soanTarget(x) > 1 ? ' ' + fmtNum(h) + ' cái' : '') : ''].filter(Boolean).join(' · ');
+  return `<button class="btn exc${d ? ' d' : h ? ' h' : ''}" data-exc="${esc(x.id)}">${txt || (x.xuong ? '🔄 Đổi / xưởng hết' : '🔄 Đổi từ kho')}</button>`;
+}
+
 function renderSoan() {
   const d = S.soan; if (!d) return;
-  const items = soanLive(), held = d.items.filter(x => x.hoan), kx = d.kx || {}, last = kx.last, tick = tickAll();
+  const items = soanLive(), held = d.items.filter(x => x.hoan), kx = d.kx || {}, last = kx.last, exc = excAll();
   soanBadge(soanPcs(d.items));
   if (S.view !== 'soan') return;
   const vpsOn = kx.lastPoll && Date.now() - kx.lastPoll < 3 * 60000, waiting = kx.req && (!last || last.at < kx.req);
@@ -1614,7 +1620,7 @@ function renderSoan() {
     return Object.entries(m).map(([n, q]) => `${n ? esc(n) : 'chưa chọn xưởng'}: ${fmtNum(q)}`).join(' · '); };
   Object.keys(by).sort((a, b) => !a ? -1 : !b ? 1 : a.localeCompare(b, 'vi')).forEach(xn => {
     const rows = by[xn], live = rows.filter(x => x.can > 0);
-    const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0], same = rows.every(x => x.sent === x.can);
+    const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0], same = rows.every(x => x.sent === soanGot(x, exc[x.id])), nd = rows.reduce((a, x) => a + excDoi(exc[x.id]), 0), nh = rows.reduce((a, x) => a + ((exc[x.id] || {}).het || 0), 0), nl = rows.reduce((a, x) => a + soanGot(x, exc[x.id]), 0);
     h += `<div class="card" data-sx="${esc(xn)}"${xn ? '' : ' style="border:1.5px solid var(--amber)"'}>
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:18px">${xn ? '🏭 ' + esc(xn) : '⚠️ Chưa chọn xưởng'}</b><b style="white-space:nowrap">${fmtQty(soanPcs(rows))}</b></div>
       <div class="mini">${!xn ? 'Chọn xưởng cho từng mã. App nhớ để lần sau tự xếp.' : !sentAt ? 'Chưa gửi phiếu soạn' : same ? `<span style="color:var(--teal)">✅ Đã gửi phiếu soạn ${esc(sentAt)}</span>` : `<b style="color:var(--amber)">Đã gửi ${esc(sentAt)}, sau đó số lượng có đổi</b>`}</div>`;
@@ -1624,17 +1630,19 @@ function renderSoan() {
         <div class="sodiv" style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn sm" data-sodiv="${esc(g.key)}">✂️ Chia nhiều xưởng</button><span class="mini">${others(g.key, xn)}</span></div>
         ${g.code ? '' : `<div class="note w">Mã này chưa có trong Hàng & giá nên chưa nhập sổ nợ được.
           <select class="in" data-socode="${esc(g.rows[0].id)}" style="margin-top:4px"><option value="">Chọn mã tương ứng…</option>${(S.data?.products || []).map(p => `<option value="${esc(p.code)}">${esc(p.code + ' ' + p.name)}</option>`).join('')}</select></div>`}
-        ${g.rows.map(x => `<div class="sorow"><div class="t">${esc(skuVariant(x))}<small data-sonote="${esc(x.id)}">${soanNote(x)}</small>${tick[x.id] ? `<small style="color:var(--${tickHas(tick[x.id]) >= soanTarget(x) ? 'teal' : 'amber'})">${tickHas(tick[x.id]) >= soanTarget(x) ? '✓' : '⚠️'} đã tích ${fmtNum(tickHas(tick[x.id]))}/${fmtNum(soanTarget(x))}${doiSum(tick[x.id]) ? ' · đổi ' + fmtNum(doiSum(tick[x.id])) : ''}</small>` : ''}</div>
+        ${g.rows.map(x => `<div class="sorow"><div class="t">${esc(skuVariant(x))}<small data-sonote="${esc(x.id)}">${soanNote(x)}</small>${excBtn(x, exc[x.id])}</div>
           <input class="in" data-soqty="${esc(x.id)}" inputmode="numeric" value="${x.can}" aria-label="Số lượng ${esc(x.sku)}"><button class="btn sm" data-sodel="${esc(x.id)}" aria-label="Xóa ${esc(x.sku)}">🗑</button></div>`).join('')}</div>`;
     });
-    if (xn) h += `<div class="row" style="margin-top:12px"><button class="btn" data-sosend="${esc(xn)}"${live.length ? '' : ' disabled'}>📤 Gửi phiếu soạn</button><button class="btn pri" data-sodone="${esc(xn)}"${live.length ? '' : ' disabled'}>☑️ Tích hàng đã lấy</button></div>`;
+    if (xn && (nd || nh)) h += `<div class="note i" style="margin-top:10px">Lấy mới <b>${fmtNum(nl)}</b>${nd ? ` · đổi <b>${fmtNum(nd)}</b>` : ''}${nh ? ` · xưởng hết <b>${fmtNum(nh)}</b>` : ''}</div>`;
+    if (!xn && nd) h += `<button class="btn pri big" id="soDoiKho" style="margin-top:12px">✓ Ghi đổi ${fmtQty(nd)} từ kho</button>`;
+    if (xn) h += `<div class="row" style="margin-top:12px"><button class="btn" data-sosend="${esc(xn)}"${live.length ? '' : ' disabled'}>📤 Gửi phiếu soạn</button><button class="btn pri" data-sodone="${esc(xn)}"${nl + nd ? '' : ' disabled'}>✅ ${nd || nh ? 'Lấy xong, ghi sổ' : 'Lấy đủ, ghi sổ'}</button></div>`;
     if (Object.keys(by).length > 1) h += `<button class="btn sm" data-sohold="${esc(xn)}" style="margin-top:10px">🌇 Để chiều lấy ${fmtQty(soanPcs(rows))} này</button>`;
     h += '</div>';
   });
   const doi = d.doi || [];
   if (doi.length) {
     const g = {}; doi.forEach(x => (g[x.id] = g[x.id] || []).push(x));
-    h += `<div class="card"><b>🔄 Đổi size hôm nay</b><div class="mini">Đã trừ kho áo đưa ra, không ghi nợ.</div>${Object.entries(g).map(([id, a]) => `<div class="sogrp"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><b>${esc(a[0].xuong)}</b>${a.map(x => `<div class="mini">Đưa ${fmtNum(x.qty)} × ${esc(x.ra)} thay cho ${esc(x.vao)}</div>`).join('')}</div>${id.startsWith('DS') ? `<button class="btn sm" data-doihuy="${esc(id)}">Hủy đổi</button>` : `<span class="mini">phiếu ${esc(id)}</span>`}</div></div>`).join('')}</div>`;
+    h += `<div class="card"><b>🔄 Đổi size hôm nay</b><div class="mini">Đã trừ kho áo đưa ra, không ghi nợ.</div>${Object.entries(g).map(([id, a]) => `<div class="sogrp"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><b>${esc(a[0].xuong || 'Áo có sẵn trong kho')}</b>${a.map(x => `<div class="mini">Đưa ${fmtNum(x.qty)} × ${esc(x.ra)} thay cho ${esc(x.vao)}</div>`).join('')}</div>${id.startsWith('DS') ? `<button class="btn sm" data-doihuy="${esc(id)}">Hủy đổi</button>` : `<span class="mini">phiếu ${esc(id)}</span>`}</div></div>`).join('')}</div>`;
   }
   if (!items.length) h += held.length ? '' : '<div class="empty">Không có hàng nào cần lấy.</div>';
   else h += `${Object.keys(by).some(n => n) ? '<button class="btn pri big" id="soClose" style="margin-bottom:10px">📒 Chốt sổ từng xưởng</button>' : ''}<div class="mini" style="text-align:center">Chưa ghi sổ nợ hay tồn kho cho tới khi bấm <b>Ghi vào sổ</b> hoặc <b>Chốt sổ</b>.<br><button class="btn ghost" id="soClear" style="color:var(--red)">Xóa hết danh sách</button></div>`;
@@ -1670,6 +1678,13 @@ function renderSoan() {
     if (await confirmBox('Xóa khỏi danh sách?', `${x.code || x.skuCode} ${skuVariant(x)} · ${fmtQty(soanNeed(x))}`, 'Xóa', true)) soanCall({ op: 'remove', id: x.id }).catch(() => {}); });
   const cz = $('#soClose'); if (cz) cz.onclick = () => soanAfter(soanCloseForm);
   $$('[data-sosend]').forEach(b => b.onclick = () => soanAfter(() => soanSlip(b.dataset.sosend)));
+  $$('[data-exc]').forEach(b => b.onclick = () => soanAfter(() => soanExcForm(b.dataset.exc)));
+  const dk = $('#soDoiKho'); if (dk) dk.onclick = () => soanAfter(async () => {
+    const E = excAll(), rs = soanLive().filter(x => !x.xuong && excDoi(E[x.id]));
+    if (!rs.length || !await confirmBox('Ghi đổi từ kho?', rs.map(x => `${x.code || x.skuCode} ${skuVariant(x)}: đưa ${doiList(E[x.id]).map(o => `${E[x.id].ten[o.sku] || o.sku} × ${fmtNum(o.qty)}`).join(', ')}`).join('\n') + '\n\nKho trừ áo đưa ra, không ghi nợ xưởng nào.', '✓ Ghi')) return;
+    soanCall({ op: 'done', xuong: '', items: rs.map(x => ({ id: x.id, can: x.can, got: 0, doi: doiList(E[x.id]) })), prices: {}, keep: true })
+      .then(() => { excDrop(rs.map(x => x.id)); S.stockList = null; toast('✅ Đã đổi, kho đã trừ áo đưa ra'); renderSoan(); }).catch(() => {});
+  });
   $$('[data-doihuy]').forEach(b => b.onclick = async () => {
     if (await confirmBox('Hủy lần đổi size này?', 'Kho trở lại như trước khi đổi, hàng quay lại danh sách cần lấy.', 'Hủy đổi', true)) soanCall({ op: 'doiHuy', id: b.dataset.doihuy }).then(() => toast('✅ Đã hủy, kho về như cũ')).catch(() => {});
   });
@@ -1782,7 +1797,7 @@ async function loadProdImg(code) {
   catch (e) { try { return thumbOf(code) ? await open(thumbOf(code)) : null; } catch (e2) { return null; } }
 }
 async function soanSlip(xn) {
-  const rows = soanLive().filter(x => x.xuong === xn && x.can > 0); if (!rows.length) return;
+  const E = excAll(), rows = soanLive().filter(x => x.xuong === xn).map(x => Object.assign({}, x, { can: soanGot(x, E[x.id]) })).filter(x => x.can > 0); if (!rows.length) { toast('Không còn món nào cần xưởng soạn.'); return; }
   const sentAt = rows.map(x => x.sentAt).filter(Boolean)[0];
   const gs = soanCodes(rows);
   openSheet('<h2 style="font-size:18px">🧾 Đang làm bảng…</h2><div class="loading" id="soWait"><span class="spin"></span></div>');
@@ -1850,13 +1865,12 @@ function drawSoanTable(xn, g, img) {
 
 /** Chốt sổ: xem rõ từng nhà lấy mã gì, mấy cái, bao nhiêu tiền rồi ghi một lần cho tất cả. */
 function soanCloseForm() {
-  const tick = tickAll(), live = soanLive(), touched = {}, by = {};
-  live.forEach(x => { if (tickHas(tick[x.id])) touched[x.xuong] = 1; });
-  // Xưởng đã tích: ghi đúng số đã tích, món chưa tích coi như chưa lấy. Xưởng chưa tích món nào: ghi đủ theo danh sách.
-  const items = live.filter(x => touched[x.xuong] ? soanNeed(x) > 0 : x.can > 0).map(x => touched[x.xuong] ? Object.assign({}, x, { goc: x.can, can: tick[x.id] ? tick[x.id].got : 0, doi: doiList(tick[x.id]) }) : Object.assign({}, x, { goc: x.can, doi: [] }));
+  const exc = excAll(), by = {};
+  // can = số lấy mới thật (đã bớt phần đổi và xưởng hết), goc = số app đang hiện
+  const items = soanLive().filter(x => x.can > 0 || excDoi(exc[x.id])).map(x => Object.assign({}, x, { goc: x.can, can: soanGot(x, exc[x.id]), doi: doiList(exc[x.id]), het: (exc[x.id] || {}).het || 0 }));
   const nDoi = x => x.doi.reduce((a, d) => a + d.qty, 0);
   items.filter(x => x.xuong).forEach(x => (by[x.xuong] = by[x.xuong] || []).push(x));
-  const xs = Object.keys(by).sort((a, b) => a.localeCompare(b, 'vi')).map(n => ({ n, on: true, rows: by[n], gs: soanCodes(by[n]), price: {} }));
+  const xs = Object.keys(by).filter(n => by[n].some(r => r.can + nDoi(r) > 0)).sort((a, b) => a.localeCompare(b, 'vi')).map(n => ({ n, on: true, rows: by[n], gs: soanCodes(by[n]), price: {} }));
   if (!xs.length) { toast('Chưa có hàng nào được xếp xưởng.'); return; }
   const bad = xs.map(x => x.gs.find(g => !g.code)).find(Boolean); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
   xs.forEach(x => x.gs.forEach(g => { x.price[g.code] = effPrice(x.n, g.code); }));
@@ -1866,13 +1880,13 @@ function soanCloseForm() {
   openSheet(`<h2>📒 Chốt sổ từng xưởng</h2><div class="mini">Kiểm tra số thực lấy. Bỏ tích xưởng nào chưa lấy.</div>
     ${none ? `<div class="note w">Còn ${fmtQty(none)} chưa chọn xưởng, sẽ không ghi.</div>` : ''}
     ${xs.map((x, i) => `<div class="sogrp"><label class="chk" style="margin:0"><input type="checkbox" data-con="${i}" checked> <b>${esc(x.n)}</b></label>
-      ${touched[x.n] ? `<div class="mini">Theo số anh đã tích${x.rows.some(nDoi) ? ` · đổi size ${fmtNum(x.rows.reduce((a, r) => a + nDoi(r), 0))} cái, không ghi nợ` : ''}${x.rows.some(r => soanNeed(Object.assign({}, r, { can: r.goc })) > r.can + nDoi(r)) ? ' · <b style="color:var(--amber)">phần chưa đủ giữ lại danh sách</b>' : ''}</div>` : ''}
+      ${x.rows.some(r => nDoi(r) || r.het) ? `<div class="mini">${[x.rows.some(nDoi) ? `Đổi ${fmtNum(x.rows.reduce((a, r) => a + nDoi(r), 0))} cái, không ghi nợ` : '', x.rows.some(r => r.het) ? `<b style="color:var(--amber)">Xưởng hết ${fmtNum(x.rows.reduce((a, r) => a + r.het, 0))} cái, giữ lại danh sách</b>` : ''].filter(Boolean).join(' · ')}</div>` : ''}
       ${x.gs.filter(g => g.pcs).map(g => `<div class="sorow" style="padding-left:0"><div class="t"><b>${esc(g.code)}</b> × ${fmtNum(g.pcs)}<small data-cm="${i}|${esc(g.code)}"></small></div><input class="in" style="width:104px;text-align:right" data-cp="${i}|${esc(g.code)}" inputmode="numeric" value="${moneyIn(x.price[g.code])}" placeholder="giá/cái" aria-label="Giá ${esc(g.code + ' ' + x.n)}"></div>`).join('')}
       <div class="tot" style="margin-top:6px"><span>Cộng</span><b data-cs="${i}"></b></div></div>`).join('')}
     ${many.length ? `<div class="sogrp"><b>Mã lấy ở nhiều xưởng</b>${many.map(([c, a]) => `<div class="mini">${esc(c)}: ${a.map(([n, q]) => `${esc(n)} ${fmtNum(q)}`).join(' + ')} = <b>${fmtNum(a.reduce((s, y) => s + y[1], 0))}</b></div>`).join('')}</div>` : ''}
     <div id="cTot" class="sogrp"></div>
     <label class="f">Ngày</label><input type="date" class="in" id="cDate" value="${todayStr()}">
-    <div class="mini" style="margin-top:6px">Tất cả ghi nợ. Xưởng nào trả tiền ngay thì bấm “Tích hàng đã lấy” của xưởng đó.</div>
+    <div class="mini" style="margin-top:6px">Tất cả ghi nợ. Xưởng nào trả tiền ngay thì bấm “Lấy đủ, ghi sổ” của xưởng đó.</div>
     <div class="row" style="margin-top:12px"><button class="btn" id="cNo">Thôi</button><button class="btn pri" id="cOk" style="flex:2"></button></div>`);
   const calc = () => {
     let q = 0, m = 0, kho = 0, n = 0;
@@ -1895,7 +1909,7 @@ function soanCloseForm() {
     $$('#sheet .btn').forEach(b => b.disabled = true); $('#cOk').innerHTML = '<span class="spin"></span> Đang ghi…';
     for (const x of go1) {                       // từng xưởng một: xưởng nào lỗi thì hàng của xưởng đó vẫn nằm trong danh sách
       const savePrices = {}; x.gs.forEach(g => { if (g.pcs && !effPrice(x.n, g.code)) savePrices[g.code] = x.price[g.code]; });
-      try { const r = await soanCall({ op: 'done', xuong: x.n, date, items: x.rows.map(r => ({ id: r.id, can: r.goc, got: r.can, doi: r.doi })), prices: x.price, savePrices, paid: 0, keep: true }, true); tickDrop(x.rows.map(r => r.id)); res.push({ ok: true, x, t: r.summary }); }
+      try { const r = await soanCall({ op: 'done', xuong: x.n, date, items: x.rows.map(r => ({ id: r.id, can: r.goc, got: r.can, doi: r.doi })), prices: x.price, savePrices, paid: 0, keep: true }, true); excDrop(x.rows.map(r => r.id)); S.stockList = null; res.push({ ok: true, x, t: r.summary }); }
       catch (e) { res.push({ ok: false, x, t: e.message }); }
     }
     loadInit().catch(() => {});
@@ -1952,102 +1966,86 @@ function soanAddForm(F) {
   loadStockList().then(() => { if ($('#saQ') && F.code && !all().length) draw(); });
 }
 
-/**
- * Tích hàng đã lấy ở một xưởng: mỗi màu/size bấm Đủ / Thiếu / Đổi size → ghi một lần: sổ nợ chỉ có hàng lấy mới, kho trừ áo đưa ra đổi.
- * Ô tích nhớ trên máy, đóng app mở lại vẫn còn.
- */
-function soanDoneForm(xn) {
-  const rows = soanLive().filter(x => x.xuong === xn && soanNeed(x) > 0), gs = soanCodes(rows);
-  const bad = gs.find(g => !g.code); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
-  const price = {}, open = {}, saved = tickAll(), T = {};
-  rows.forEach(x => { if (saved[x.id]) T[x.id] = saved[x.id]; }); gs.forEach(g => { price[g.code] = effPrice(xn, g.code); });
-  const keep = () => { const r = tickAll(); rows.forEach(x => { if (T[x.id]) r[x.id] = T[x.id]; else delete r[x.id]; }); tickSave(r); };
-  const canDoi = !!S.soan.doi;                                   // Code.gs bản cũ chưa biết đổi size
-  S.stockList = null;
-  openSheet(`<h2>☑️ Tích hàng đã lấy – ${esc(xn)}</h2><div class="mini">Cầm được món nào thì tích món đó.</div>
-    <button class="btn big" id="dFull" style="margin-top:8px">✓ Lấy đủ hết</button>
-    ${gs.map(g => `<div class="sogrp"><div class="sohd">${thumbHtml(g.code, 's')}<div class="t"><b>${esc(g.code)}</b><small data-dsum="${esc(g.code)}"></small></div>
-      <div style="width:104px"><input class="in" data-dprice="${esc(g.code)}" inputmode="numeric" value="${moneyIn(price[g.code])}" placeholder="giá/cái" aria-label="Giá ${esc(g.code)}" style="text-align:right"></div></div>
-      ${g.rows.map(x => `<div class="tkrow" data-tk="${esc(x.id)}"></div>`).join('')}</div>`).join('')}
-    <div id="dTot" style="margin-top:10px"></div>
-    <div class="row" style="align-items:center;margin-top:6px"><input class="in" id="dPaid" inputmode="numeric" placeholder="Trả ngay (nếu có)"><label class="chk" style="flex:0 0 auto;margin:0"><input type="checkbox" id="dAll"> Trả đủ</label></div>
-    <label class="f">Ngày</label><input type="date" class="in" id="dDate" value="${todayStr()}">
-    <label class="chk hidden" id="dKeepL"><input type="checkbox" id="dKeep" checked> <span></span></label>
-    <label class="chk hidden" id="dSaveL"><input type="checkbox" id="dSave" checked> Lưu giá mới làm giá riêng của xưởng này</label>
-    <div class="row" style="margin-top:14px"><button class="btn" id="dNo">Để sau</button><button class="btn pri" id="dOk" style="flex:2">✓ Ghi vào sổ</button></div>`);
-  /** Áo cùng mã đang có trong kho để đưa ra đổi; trừ đi số đã đưa ra ở dòng khác. */
-  const stockFor = x => (S.stockList || []).filter(k => k.key !== x.key && codeKey(k.code) === codeKey(x.skuCode))
-    .map(k => ({ k, left: k.qty - rows.reduce((a, y) => a + (y.id !== x.id && T[y.id] ? T[y.id].doi[k.key] || 0 : 0), 0) })).filter(o => o.left > 0 || (T[x.id] && T[x.id].doi[o.k.key]));
-  const calc = () => {
-    let qty = 0, money = 0, kho = 0, left = 0, doi = 0;
-    const got = x => T[x.id] ? T[x.id].got : 0;
-    gs.forEach(g => { const n = g.rows.reduce((a, x) => a + got(x), 0); qty += n; money += Math.round(n * price[g.code]);
-      $(`[data-dsum="${CSS.escape(g.code)}"]`).textContent = `${fmtNum(n)} × ${fmtMoney(price[g.code])} = ${fmtMoney(n * price[g.code])}`; });
-    rows.forEach(x => { const h = tickHas(T[x.id]); doi += doiSum(T[x.id]); kho += Math.max(0, h - x.don); left += Math.max(0, soanNeed(x) - h); });
-    const paid = $('#dAll').checked ? money : Math.min(money, parseMoney($('#dPaid').value)), chua = rows.filter(x => !T[x.id]).length;
-    $('#dTot').innerHTML = `${chua ? `<div class="note w">Còn ${fmtNum(chua)} màu/size chưa tích, coi như chưa lấy.</div>` : ''}
-      <div class="tot"><span>Lấy mới</span><b>${fmtQty(qty)} · ${fmtMoney(money)}</b></div>${doi ? `<div class="tot"><span>Đổi size (không ghi nợ)</span><b>${fmtQty(doi)}</b></div>` : ''}
-      <div class="tot debt"><span>Ghi nợ thêm</span><b>${fmtMoney(money - paid)}</b></div>
-      ${doi ? `<div class="tot"><span>Trừ kho áo đưa ra</span><b>${fmtQty(doi)}</b></div>` : ''}<div class="tot"><span>Cộng vào kho</span><b>${fmtQty(kho)}</b></div>${qty + doi - kho > 0 ? `<div class="mini">${fmtQty(qty + doi - kho)} còn lại là hàng của đơn đã in, đóng gói đi luôn nên không cộng kho.</div>` : ''}`;
-    $('#dKeepL').classList.toggle('hidden', !left); $('#dKeepL span').textContent = `Giữ ${fmtQty(left)} chưa lấy được lại danh sách để lấy chỗ khác`;
-    $('#dSaveL').classList.toggle('hidden', !gs.some(g => price[g.code] && effPrice(xn, g.code) && price[g.code] !== effPrice(xn, g.code)));
-    return { qty, doi, left };
-  };
-  const status = x => { const t = T[x.id], h = tickHas(t), g = soanTarget(x), d = doiSum(t);
-    return !t ? 'cần ' + fmtNum(g) : `<b style="color:var(--${h >= g ? 'teal' : 'amber'})">${h >= g ? '✓' : '⚠️'} ${fmtNum(h)}/${fmtNum(g)}</b>${d ? ` · mới ${fmtNum(t.got)} + đổi ${fmtNum(d)}` : ''}`; };
-  const draw = x => {
-    const el = $(`[data-tk="${CSS.escape(x.id)}"]`); if (!el) return;
-    const t = T[x.id], g = soanTarget(x), d = doiSum(t), full = t && tickHas(t) >= g, opts = open[x.id] ? stockFor(x) : [];
-    el.innerHTML = `<div class="hd"><b>${esc(skuVariant(x))}</b><small data-st>${status(x)}</small></div>
-      <div class="bs"><button class="btn${full ? ' on' : ''}" data-a="du" aria-pressed="${!!full}">✓ Đủ</button><button class="btn${t && !full ? ' warn' : ''}" data-a="thieu">Thiếu</button><button class="btn${d ? ' on' : ''}" data-a="doi">🔄 Đổi size</button></div>
-      ${t && t.edit ? `<div class="ln"><span>Lấy mới được mấy cái?</span><input class="in" data-got inputmode="numeric" value="${t.got}" aria-label="Lấy mới ${esc(x.sku)}"></div>` : ''}
-      ${open[x.id] ? `<div class="skbox"><b>Đưa áo nào trong kho ra đổi?</b>${S.stockErr ? `<div class="note e">${esc(S.stockErr)}</div>` : !S.stockList ? '<div><span class="spin"></span> Đang tải kho…</div>' : opts.length ? opts.map(o => `<div class="ln"><span>${esc(skuVariant(o.k))} <small class="mini">còn ${fmtNum(o.left)}</small></span><input class="in" data-ra="${esc(o.k.key)}" inputmode="numeric" value="${(t && t.doi[o.k.key]) || ''}" placeholder="0" aria-label="Đưa ra ${esc(o.k.sku)}"></div>`).join('') + '<div class="mini" style="margin-top:6px">Khách nhận size khác thì cũng gõ ở đây. Số cần lấy mới tự giảm.</div>' : '<div class="mini">Kho không còn màu/size khác của mã này.</div>'}</div>` : ''}`;
-    el.querySelectorAll('input').forEach(i => { i.onfocus = () => setTimeout(() => { try { i.select(); } catch (e) {} }, 0); });
-    // Đang gõ thì chỉ đổi chữ và màu nút, không vẽ lại (vẽ lại lúc rời ô sẽ nuốt mất cú bấm kế tiếp)
-    const upd = () => { const c = T[x.id], ok = tickHas(c) >= g; el.querySelector('[data-st]').innerHTML = status(x);
-      el.querySelector('[data-a="du"]').classList.toggle('on', ok); el.querySelector('[data-a="thieu"]').classList.toggle('warn', !ok); el.querySelector('[data-a="doi"]').classList.toggle('on', doiSum(c) > 0);
-      keep(); calc(); };
-    el.querySelector('[data-a="du"]').onclick = () => {
-      const c = T[x.id];
-      if (c && !c.edit && tickHas(c) >= g) { delete T[x.id]; open[x.id] = false; }   // bấm lần nữa: bỏ tích
-      else T[x.id] = { got: Math.max(0, g - doiSum(c)), doi: (c && c.doi) || {} };
-      keep(); draw(x); calc();
+/** Chạm vào một món: đổi bằng áo nào trong kho, hay xưởng hết hàng. Cần 1 cái thì chạm một lần là xong. */
+function soanExcForm(id) {
+  const x = soanLive().find(y => y.id === id); if (!x) return;
+  const g = soanTarget(x), one = g === 1, t = Object.assign({ doi: {}, ten: {}, het: 0 }, excAll()[id]);
+  const opts = () => { const E = excAll(); return (S.stockList || []).filter(k => k.key !== x.key && codeKey(k.code) === codeKey(x.skuCode))
+    .map(k => ({ k, left: k.qty - soanLive().reduce((a, y) => a + (y.id !== id && E[y.id] ? E[y.id].doi[k.key] || 0 : 0), 0) })).filter(o => o.left > 0 || t.doi[o.k.key]); };
+  const save = () => { excSet(id, t); renderSoan(); };
+  const line = (key, title, sub, n) => one ? `<button class="opt${n ? ' on' : ''}" data-pick="${esc(key)}"><span>${title}${sub ? `<small>${sub}</small>` : ''}</span>${n ? '<b>✓</b>' : ''}</button>`
+    : `<div class="opt${n ? ' on' : ''}"><span>${title}${sub ? `<small>${sub}</small>` : ''}</span><span class="st"><button class="btn" data-dec="${esc(key)}" aria-label="Bớt"${n ? '' : ' disabled'}>−</button><b>${fmtNum(n)}</b><button class="btn" data-inc="${esc(key)}" aria-label="Thêm">+</button></span></div>`;
+  const draw = () => {
+    const o = opts();
+    openSheet(`<h2>${esc(x.code || x.skuCode)} · ${esc(skuVariant(x))}</h2><div class="mini">Cần ${fmtQty(g)}${one ? '. Chạm vào áo anh đưa ra đổi.' : `. Lấy mới <b>${fmtNum(soanGot(x, t))}</b> · đổi <b>${fmtNum(excDoi(t))}</b>${t.het ? ` · hết <b>${fmtNum(t.het)}</b>` : ''}`}</div>
+      <label class="f">🔄 Đổi bằng áo có sẵn</label>
+      ${S.stockErr ? `<div class="note e">${esc(S.stockErr)}</div>` : !S.stockList ? '<div><span class="spin"></span> Đang tải kho…</div>' : o.length ? o.map(y => line(y.k.key, esc(skuVariant(y.k)), 'còn ' + fmtNum(y.left), t.doi[y.k.key] || 0)).join('') : '<div class="mini">Kho không còn màu/size khác của mã này.</div>'}
+      ${x.xuong ? `<label class="f">Không lấy được</label>${line('', '⚠️ Xưởng hết hàng', 'Giữ lại danh sách để lấy nhà khác', t.het)}` : ''}
+      <div class="row" style="margin-top:14px"><button class="btn" id="exX">Lấy bình thường</button><button class="btn pri" id="exOk">Xong</button></div>`);
+    const name = k => { const y = (S.stockList || []).find(z => z.key === k); return y ? skuVariant(y) : k; };
+    const add = (k, n) => {
+      if (n > 0 && excDoi(t) + t.het >= g) { toast(`Chỉ cần ${fmtNum(g)} cái.`); return; }
+      if (!k) t.het = Math.max(0, t.het + n);
+      else {
+        const left = (o.find(y => y.k.key === k) || { left: 0 }).left; if (n > 0 && (t.doi[k] || 0) >= left) { toast(`Kho chỉ còn ${fmtNum(left)} cái.`); return; }
+        t.doi[k] = (t.doi[k] || 0) + n; t.ten[k] = name(k); if (t.doi[k] <= 0) { delete t.doi[k]; delete t.ten[k]; }
+      }
+      save();
     };
-    el.querySelector('[data-a="thieu"]').onclick = () => {
-      const c = T[x.id]; T[x.id] = { got: c ? c.got : 0, doi: (c && c.doi) || {}, edit: true };
-      keep(); draw(x); calc(); el.querySelector('[data-got]').focus();
-    };
-    el.querySelector('[data-a="doi"]').onclick = () => {
-      if (!canDoi) { toast('Máy chủ chưa cập nhật Code.gs bản mới nên chưa ghi đổi size được.', 5000); return; }
-      open[x.id] = !open[x.id]; draw(x);
-    };
-    const gi = el.querySelector('[data-got]'); if (gi) { gi.oninput = () => { T[x.id].got = parseMoney(gi.value); upd(); }; gi.onblur = () => { gi.value = T[x.id].got; }; }
-    el.querySelectorAll('[data-ra]').forEach(i => {
-      i.oninput = () => {
-        const cur = T[x.id] || { got: 0, doi: {} }, k = i.dataset.ra, other = doiSum(cur) - (cur.doi[k] || 0), con = (stockFor(x).find(o => o.k.key === k) || { left: 0 }).left, max = Math.max(0, Math.min(con, g - other));
-        let n = parseMoney(i.value); if (n > max) { n = max; i.value = max || ''; toast(max < con ? `Chỉ cần ${fmtNum(g)} cái.` : `Kho chỉ còn ${fmtNum(max)} cái.`); }
-        if (n) cur.doi[k] = n; else delete cur.doi[k];
-        if (!cur.edit) cur.got = Math.max(0, g - doiSum(cur));               // đổi 1 thì lấy mới bớt 1
-        else cur.got = Math.min(cur.got, Math.max(0, g - doiSum(cur)));
-        T[x.id] = cur; upd(); const gn = el.querySelector('[data-got]'); if (gn) gn.value = cur.got;
-      };
+    $$('#sheet [data-pick]').forEach(e => e.onclick = () => {
+      const k = e.dataset.pick, was = k ? t.doi[k] : t.het;
+      t.doi = {}; t.ten = {}; t.het = 0;                        // chạm lại món đang chọn = bỏ chọn
+      if (!was) add(k, 1); else save();
+      closeSheet();
     });
+    $$('#sheet [data-inc]').forEach(e => e.onclick = () => { add(e.dataset.inc, 1); draw(); });
+    $$('#sheet [data-dec]').forEach(e => e.onclick = () => { add(e.dataset.dec, -1); draw(); });
+    $('#exX').onclick = () => { excSet(id, null); closeSheet(); renderSoan(); };
+    $('#exOk').onclick = closeSheet;
   };
-  rows.forEach(draw); calc();
-  if (canDoi) loadStockList().then(() => rows.forEach(x => { if (open[x.id]) draw(x); }));
-  $('#dFull').onclick = () => { rows.forEach(x => { const d = doiSum(T[x.id]); T[x.id] = { got: Math.max(0, soanTarget(x) - d), doi: (T[x.id] && T[x.id].doi) || {} }; draw(x); }); keep(); calc(); };
+  draw();
+  const mark = $('#exOk'); loadStockList().then(() => { if (mark === $('#exOk') || $('#sheet .spin')) draw(); });
+}
+
+/** Lấy xong ở một xưởng: xem lại lấy mới / đổi / hết và tiền → ghi một lần. Sổ nợ chỉ có hàng lấy mới, kho trừ áo đưa ra đổi. */
+function soanDoneForm(xn) {
+  const E = excAll(), rows = soanLive().filter(x => x.xuong === xn && soanNeed(x) > 0), got = x => soanGot(x, E[x.id]);
+  const gs = soanCodes(rows.map(x => Object.assign({}, x, { can: got(x) }))).filter(g => g.pcs);
+  const bad = gs.find(g => !g.code); if (bad) { toast('Mã ' + bad.key + ' chưa có trong Hàng & giá. Chọn mã tương ứng trước đã.', 5000); return; }
+  const price = {}; gs.forEach(g => { price[g.code] = effPrice(xn, g.code); });
+  const qty = gs.reduce((a, g) => a + g.pcs, 0), doi = rows.reduce((a, x) => a + excDoi(E[x.id]), 0), left = rows.reduce((a, x) => a + Math.max(0, soanNeed(x) - got(x) - excDoi(E[x.id])), 0);
+  const kho = rows.reduce((a, x) => a + Math.max(0, got(x) + excDoi(E[x.id]) - x.don), 0), sw = rows.filter(x => excDoi(E[x.id])), out = rows.filter(x => soanNeed(x) > got(x) + excDoi(E[x.id]));
+  if (!qty && !doi) { toast('Xưởng này chưa lấy được món nào.'); return; }
+  openSheet(`<h2>✅ ${esc(xn)}</h2>
+    <div class="note i" style="font-size:17px">Trên tay anh phải có <b>${fmtQty(qty)}</b> lấy mới${doi ? `, và đã đổi <b>${fmtQty(doi)}</b>` : ''}.</div>
+    ${gs.map(g => `<div class="sogrp"><div class="sohd">${thumbHtml(g.code, 's')}<div class="t"><b>${esc(g.code)}</b> × ${fmtNum(g.pcs)}<small>${g.rows.filter(x => x.can).map(x => esc(skuVariant(x)) + ' × ' + fmtNum(x.can)).join('<br>')}</small><small data-dsum="${esc(g.code)}"></small></div>
+      <div style="width:104px"><input class="in" data-dprice="${esc(g.code)}" inputmode="numeric" value="${moneyIn(price[g.code])}" placeholder="giá/cái" aria-label="Giá ${esc(g.code)}" style="text-align:right"></div></div></div>`).join('')}
+    ${sw.length ? `<div class="sogrp"><b>🔄 Đổi, không ghi nợ</b>${sw.map(x => `<div class="mini">${esc(x.code || x.skuCode)} ${esc(skuVariant(x))}: đưa ${doiList(E[x.id]).map(o => esc((E[x.id].ten || {})[o.sku] || o.sku) + ' × ' + fmtNum(o.qty)).join(', ')}</div>`).join('')}</div>` : ''}
+    ${out.length ? `<div class="sogrp"><b style="color:var(--amber)">⚠️ Chưa lấy được</b>${out.map(x => `<div class="mini">${esc(x.code || x.skuCode)} ${esc(skuVariant(x))} × ${fmtNum(soanNeed(x) - got(x) - excDoi(E[x.id]))}</div>`).join('')}</div>` : ''}
+    <div id="dTot" class="sogrp"></div>
+    ${qty ? `<div class="row" style="align-items:center;margin-top:6px"><input class="in" id="dPaid" inputmode="numeric" placeholder="Trả ngay (nếu có)"><label class="chk" style="flex:0 0 auto;margin:0"><input type="checkbox" id="dAll"> Trả đủ</label></div>
+    <label class="f">Ngày</label><input type="date" class="in" id="dDate" value="${todayStr()}">` : ''}
+    ${left ? `<label class="chk"><input type="checkbox" id="dKeep" checked> <span>Giữ ${fmtQty(left)} chưa lấy được lại danh sách để lấy nhà khác</span></label>` : ''}
+    <label class="chk hidden" id="dSaveL"><input type="checkbox" id="dSave" checked> Lưu giá mới làm giá riêng của xưởng này</label>
+    <div class="row" style="margin-top:14px"><button class="btn" id="dNo">Quay lại</button><button class="btn pri" id="dOk" style="flex:2">✓ Ghi vào sổ</button></div>`);
+  const calc = () => {
+    let money = 0; gs.forEach(g => { const m = Math.round(g.pcs * price[g.code]); money += m; $(`[data-dsum="${CSS.escape(g.code)}"]`).textContent = '= ' + fmtMoney(m); });
+    const paid = !qty ? 0 : $('#dAll').checked ? money : Math.min(money, parseMoney($('#dPaid').value));
+    $('#dTot').innerHTML = `<div class="tot debt"><span>Ghi nợ thêm</span><b>${fmtMoney(money - paid)}</b></div>${doi ? `<div class="tot"><span>Kho trừ áo đưa ra</span><b>${fmtQty(doi)}</b></div>` : ''}${kho ? `<div class="tot"><span>Cộng vào kho</span><b>${fmtQty(kho)}</b></div>` : ''}`;
+    $('#dSaveL').classList.toggle('hidden', !gs.some(g => price[g.code] && effPrice(xn, g.code) && price[g.code] !== effPrice(xn, g.code)));
+  };
+  calc();
   $$('[data-dprice]').forEach(el => { el.oninput = () => { price[el.dataset.dprice] = parseMoney(el.value); calc(); }; el.onblur = () => { el.value = moneyIn(price[el.dataset.dprice]); }; });
-  $('#dPaid').oninput = calc; $('#dPaid').onblur = () => { $('#dPaid').value = moneyIn(parseMoney($('#dPaid').value)); };
-  $('#dAll').onchange = () => { $('#dPaid').disabled = $('#dAll').checked; calc(); };
-  $('#dNo').onclick = () => { closeSheet(); renderSoan(); };
+  if (qty) { $('#dPaid').oninput = calc; $('#dPaid').onblur = () => { $('#dPaid').value = moneyIn(parseMoney($('#dPaid').value)); }; $('#dAll').onchange = () => { $('#dPaid').disabled = $('#dAll').checked; calc(); }; }
+  $('#dNo').onclick = closeSheet;
   $('#dOk').onclick = async () => {
-    const t = calc(), got = x => T[x.id] ? T[x.id].got : 0; if (!t.qty && !t.doi) { toast('Chưa tích món nào.'); return; }
-    const no = gs.find(g => g.rows.some(got) && !price[g.code]); if (no) { toast('Chưa có giá cho ' + no.code + '.'); return; }
-    const savePrices = {}; gs.forEach(g => { const tp = effPrice(xn, g.code); if (price[g.code] && (!tp || (tp !== price[g.code] && $('#dSave').checked))) savePrices[g.code] = price[g.code]; });
+    const no = gs.find(g => !price[g.code]); if (no) { toast('Chưa có giá cho ' + no.code + '.'); return; }
+    const savePrices = {}; gs.forEach(g => { const tp = effPrice(xn, g.code); if (!tp || (tp !== price[g.code] && $('#dSave').checked)) savePrices[g.code] = price[g.code]; });
+    const p = { op: 'done', xuong: xn, date: qty ? $('#dDate').value : todayStr(), items: rows.map(x => ({ id: x.id, can: x.can, got: got(x), doi: doiList(E[x.id]) })), prices: price, savePrices, paid: qty ? parseMoney($('#dPaid').value) : 0, paidAll: !!qty && $('#dAll').checked, keep: left ? $('#dKeep').checked : true };
     $$('#sheet .btn').forEach(b => b.disabled = true); $('#dOk').innerHTML = '<span class="spin"></span> Đang ghi…';
     try {
-      const r = await soanCall({ op: 'done', xuong: xn, date: $('#dDate').value, items: rows.map(x => ({ id: x.id, can: x.can, got: got(x), doi: doiList(T[x.id]) })), prices: price, savePrices, paid: parseMoney($('#dPaid').value), paidAll: $('#dAll').checked, keep: $('#dKeep').checked });
-      tickDrop(rows.map(x => x.id)); S.stockList = null;
+      const r = await soanCall(p);
+      excDrop(rows.map(x => x.id)); S.stockList = null;
       closeSheet(); toast('✅ Đã ghi sổ – ' + r.summary + (r.left ? ` · còn ${fmtNum(r.left)} cái chờ lấy` : ''), 6000); loadInit().catch(() => {});
     } catch (e) { $$('#sheet .btn').forEach(b => b.disabled = false); if ($('#dOk')) $('#dOk').textContent = '✓ Ghi vào sổ'; }
   };
