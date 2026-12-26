@@ -471,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-nhac-tele-2';
+const BUILD = '2026-12-26-octane';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2329,12 +2329,14 @@ function renderMoney() {
   const shopSum = shops.reduce((a, s) => a + s.available + s.settle, 0);
   const shipSum = shops.reduce((a, s) => a + s.pendingShip, 0);
   const cash = shopSum + bank;
-  const have = cash + (inc.stock ? stock : 0) + (inc.spend ? spendSum : 0);
+  const oc = d.octane, ocOn = !!oc && inc.oct !== false, ocAmt = oc ? oc.amount : 0;
+  const have = cash + (ocOn ? ocAmt : 0) + (inc.stock ? stock : 0) + (inc.spend ? spendSum : 0);
   const owe = d.debt + (inc.cut ? cut.total : 0);
   const diff = have - owe;
   const diffSafe = diff - shipSum;
   const vpsAlive = d.lastPoll && Date.now() - d.lastPoll < 3 * 60000;
   const parts = ['Tiền đang có ' + fmtMoney(cash)];
+  if (ocOn) parts.push('Octane nợ ' + fmtMoney(ocAmt));
   if (inc.stock) parts.push('Hàng tồn ' + fmtMoney(stock));
   if (inc.spend) parts.push('Chi tiêu ' + fmtMoney(spendSum));
   h += `<div class="card bigdebt ${diff >= 0 ? 'plus' : ''}">
@@ -2357,6 +2359,14 @@ function renderMoney() {
         <input class="in" id="bankIn" inputmode="numeric" placeholder="Gõ số tiền" value="${d.bank ? moneyIn(bank) : ''}" style="flex:1;font-size:18px">
         <button class="btn pri" id="bankSave" style="flex:0 0 auto">Lưu</button></div>
       <small>${d.bank ? 'Ghi lúc ' + esc(d.bank.at) + ' (' + agoText(d.bank.atMs) + ')' : 'Chưa điền.'}</small></div>`;
+
+  // Shop Octane nợ mình (có dấu tích)
+  h += `<div class="card mbank${ocOn ? '' : ' off'}">
+      <label class="tick"><input type="checkbox" id="incOct" ${inc.oct !== false ? 'checked' : ''}><b>🏪 Octane nợ anh</b><span>${ocOn ? 'đang trừ vào nợ' : 'không tính'}</span></label>
+      <div class="row" style="margin-top:8px;align-items:center"><div class="mrow tot" style="flex:1;border:0;padding:0;margin:0"><b style="font-size:20px;color:var(--teal)">${oc ? fmtMoney(ocAmt) : 'Chưa có số'}</b></div>
+        <button class="btn pri sm" id="octBtn" style="flex:0 0 auto">🔄 Cập nhật Octane</button></div>
+      <small>${oc ? `${ocOn ? `Đã trừ <b>${fmtMoney(ocAmt)}</b> vào tổng nợ · ` : ''}${fmtNum(oc.orders)} đơn<br>✅ Cập nhật lúc ${atText(oc.atMs)}${oc.by === 'Tự động' ? ' (tự động)' : ''}${oc.file ? '<br>File Octane ghi số lúc ' + esc(oc.file) : ''}<br>` : ''}Không bấm thì 12h30 trưa mỗi ngày app tự cập nhật.</small>
+      ${oc && oc.err ? `<div class="note w" style="margin:8px 0 0">Lần cập nhật gần nhất bị lỗi, đang giữ số cũ: ${esc(oc.err)}</div>` : ''}</div>`;
 
   // Tiền hàng tồn (có dấu tích)
   h += `<div class="card mbank${inc.stock ? '' : ' off'}">
@@ -2393,6 +2403,7 @@ function renderMoney() {
   h += `<div class="card" style="margin-top:12px">
       <div class="mrow"><span>Tiền các shop (${shops.length})</span><b>${fmtMoney(shopSum)}</b></div>
       <div class="mrow"><span>Tiền tài khoản</span><b>${fmtMoney(bank)}</b></div>
+      ${oc ? `<div class="mrow"><span>Octane nợ anh ${ocOn ? '' : '<small>(không tính)</small>'}</span><b style="${ocOn ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(ocAmt)}</b></div>` : ''}
       <div class="mrow"><span>Tiền hàng tồn ${inc.stock ? '' : '<small>(không tính)</small>'}</span><b style="${inc.stock ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(stock)}</b></div>
       <div class="mrow"><span>Tiền chi tiêu ${inc.spend ? '' : '<small>(không tính)</small>'}</span><b style="${inc.spend ? '' : 'color:var(--muted);text-decoration:line-through'}">${fmtMoney(spendSum)}</b></div>
       <div class="mrow tot"><span>Cộng các khoản được tính</span><b>${fmtMoney(have)}</b></div>
@@ -2421,6 +2432,14 @@ function renderMoney() {
     catch (e) { toast(e.message); loadMoney(true); }
   };
   $('#incStock').onchange = e => setInc('stock', e.target.checked);
+  $('#incOct').onchange = e => setInc('oct', e.target.checked);
+  $('#octBtn').onclick = async e => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spin"></span> Đang đọc…';
+    try { const r = await api('octane'), old = d.octane; toast('✅ Octane nợ ' + fmtMoney(r.octane.amount) + (old && old.amount !== r.octane.amount ? ' (trước là ' + fmtMoney(old.amount) + ')' : ''), 4000); }
+    catch (er) { toast(er.message, 5000); }
+    await loadMoney(true);
+    if (b.isConnected) { b.disabled = false; b.textContent = '🔄 Cập nhật Octane'; }
+  };
   $('#incSpend').onchange = e => setInc('spend', e.target.checked);
   $('#incCut').onchange = e => setInc('cut', e.target.checked);
   $('#goSpend').onclick = () => { S.moneyTab = 'chi'; renderMoney(); window.scrollTo(0, 0); };
