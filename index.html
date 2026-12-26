@@ -318,6 +318,9 @@
   .pv .n.up { color: var(--pri-d); } .pv .n.down { color: var(--red); }
   .card h4 { margin: 0 0 8px; font-size: 14px; }
   .hbar { display: grid; grid-template-columns: 40% 1fr; align-items: center; gap: 6px; margin: 5px 0; font-size: 13px; }
+  .banr { width: 100%; border: 0; background: none; padding: 2px 0; text-align: left; color: inherit; cursor: pointer; }
+  .bandt { background: #f7f8fb; border-radius: 10px; padding: 10px; margin: 4px 0 10px; }
+  .bandt > b { display: block; font-size: 13.5px; margin: 8px 0 2px; }
   .hbar .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; display: flex; gap: 5px; align-items: center; }
   .hbar .tr { background: #eef0f5; border-radius: 6px; height: 22px; position: relative; overflow: hidden; }
   .hbar .fl { height: 100%; border-radius: 6px; }
@@ -3515,6 +3518,45 @@ function renderReportShell(r, loading) {
   $('#bcNext').onclick = () => { const n = shiftAnchor(RP.period, RP.anchor, 1); if (periodRange(RP.period, n).from <= todayStr()) { RP.anchor = n; loadReport(); } };
 }
 
+/* ---- Bảng bán: mã nào, màu nào, size nào bán nhiều (đơn đã in trên ShipXanh) ---- */
+function banGroups(b) {
+  const by = {};
+  b.items.forEach(x => { const g = by[x.code] = by[x.code] || { code: x.code, name: x.name, group: x.group, qty: 0, rows: [] }; g.qty += x.qty; g.rows.push(x); });
+  return Object.values(by).sort((a, c) => c.qty - a.qty);
+}
+/** Cộng theo màu hoặc theo size: [[tên, số]] nhiều trước */
+function banSum(grid, rows, dim) {
+  const list = dim === 'color' ? grid.colors.map(c => [c, grid.sizes.flatMap(s => grid.at(c, s))]) : grid.sizes.map(s => [s, grid.colors.flatMap(c => grid.at(c, s))]);
+  return list.map(([n, xs]) => [n, xs.reduce((a, x) => a + x.qty, 0)]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+}
+function banDetail(g) {
+  const grid = soanGrid(g.rows), cs = banSum(grid, g.rows, 'color'), ss = banSum(grid, g.rows, 'size');
+  const bars = (list, col) => list.map(([n, q]) => `<div class="hbar"><div class="nm"><span style="overflow:hidden;text-overflow:ellipsis">${esc(n || 'Không ghi màu')}</span></div>
+    <div class="tr"><div class="fl" style="width:${Math.max(2, q / list[0][1] * 100)}%;background:${col}"></div><div class="vl">${fmtNum(q)} · ${Math.round(q / g.qty * 100)}%</div></div></div>`).join('');
+  const colors = cs.map(x => x[0]), max = Math.max(...g.rows.map(x => x.qty));
+  return `<div class="bandt">${g.name ? `<div class="mini">${esc(g.name)}</div>` : ''}
+    <b>🎨 Màu bán nhiều</b>${bars(cs, '#db2777')}<b>📏 Size bán nhiều</b>${bars(ss, '#0f766e')}
+    ${colors.length > 1 && grid.sizes.length > 1 ? `<b>Từng màu, từng size</b><div style="overflow-x:auto"><table class="sotb"><tr><th></th>${colors.map(c => `<th>${esc(c || 'Không ghi màu')}</th>`).join('')}</tr>${grid.sizes.map(s =>
+      `<tr><th>${esc(s)}</th>${colors.map(c => { const xs = grid.at(c, s), q = xs.reduce((a, x) => a + x.qty, 0), co = xs.filter(x => x.ton !== null), t = co.reduce((a, x) => a + x.ton, 0);
+        return `<td${q && q === max ? ' style="background:var(--amber-l)"' : ''}>${q ? `<b>${fmtNum(q)}</b>${co.length ? `<small>kho ${fmtNum(t)}</small>` : ''}` : '–'}</td>`; }).join('')}</tr>`).join('')}</table></div>` : ''}</div>`;
+}
+function banCard(b) {
+  if (!b) return '<div class="card"><h4>🛒 Sản phẩm bán nhiều</h4><div class="mini">Máy chủ chưa cập nhật: dán Code.gs mới vào Apps Script rồi triển khai phiên bản mới.</div></div>';
+  const gs = banGroups(b), top = RP.banAll ? gs : gs.slice(0, 15), max = gs.length ? gs[0].qty : 1;
+  return `<div class="card"><h4 style="margin-bottom:2px">🛒 Sản phẩm bán nhiều</h4>
+    <div class="mini" style="margin-bottom:8px">${gs.length || b.unknown ? `Đơn đã in trên ShipXanh: <b>${fmtNum(b.orders)} đơn · ${fmtNum(b.qty)} cái</b>. Bấm vào mã để xem màu và size.` : 'Chưa có đơn nào được in trong khoảng này.'}</div>` +
+    top.map((g, i) => `<button class="hbar banr" data-ban="${esc(g.code)}" aria-expanded="${RP.banOpen === g.code}"><div class="nm">${thumbHtml(g.code, 's')}<span style="overflow:hidden;text-overflow:ellipsis">${i < 3 ? ['🥇', '🥈', '🥉'][i] + ' ' : ''}${esc(g.code)} <span style="color:var(--muted)">${RP.banOpen === g.code ? '▲' : '▼'}</span></span></div>
+      <div class="tr"><div class="fl" style="width:${Math.max(2, g.qty / max * 100)}%;background:#f59e0b"></div><div class="vl">${fmtNum(g.qty)}</div></div></button>${RP.banOpen === g.code ? banDetail(g) : ''}`).join('') +
+    (gs.length > top.length ? `<button class="btn" id="banAll" style="width:100%;margin-top:6px">Xem hết ${gs.length} mã</button>` : '') +
+    (b.huy ? `<div class="mini" style="margin-top:6px">Đã trừ ${fmtNum(b.huy)} cái của đơn hủy ngang.</div>` : '') +
+    (b.unknown ? `<div class="mini" style="margin-top:6px">Có ${fmtNum(b.unknown)} cái của các lượt in cũ không còn rõ mã.</div>` : '') +
+    (b.from && RP.data && b.from > RP.data.from && b.from <= RP.data.to ? `<div class="mini" style="margin-top:6px">App bắt đầu đọc đơn từ ngày ${fmtDate(b.from)}.</div>` : '') + '</div>';
+}
+function bindBan(r, d) {
+  $$('[data-ban]').forEach(b => b.onclick = e => { if (e.target.closest('[data-big]')) return; RP.banOpen = RP.banOpen === b.dataset.ban ? '' : b.dataset.ban; renderReport(r, d); });
+  const a = $('#banAll'); if (a) a.onclick = () => { RP.banAll = true; renderReport(r, d); };
+}
+
 function renderReport(r, d) {
   const T = d.totals;
   const gcol = {}; (d.groups || []).forEach((g, i) => gcol[g.group] = PALETTE[i % PALETTE.length]);
@@ -3523,11 +3565,12 @@ function renderReport(r, d) {
     <div class="stat"><span>Tổng hàng lấy</span><b>${fmtQty(T.qty)}</b></div>
     <div class="stat green"><span>Đã trả xưởng</span><b>${fmtMoney(T.paidNow + T.collected)}</b></div>
     <div class="stat red"><span>Nợ mới phát sinh</span><b>${fmtMoney(T.newDebt)}</b></div></div>`;
-  if (!d.products.length) { $('#bcData').innerHTML = h + '<div class="card empty">Chưa có phiếu lấy hàng nào trong khoảng này.</div>'; return; }
+  h += banCard(d.ban);
+  if (!d.products.length) { $('#bcData').innerHTML = h + '<div class="card empty">Chưa có phiếu lấy hàng nào trong khoảng này.</div>'; bindBan(r, d); return; }
   const key = RP.metric === 'qty' ? 'qty' : 'money';
   const prods = d.products.slice().sort((a, b) => b[key] - a[key]).slice(0, 20);
   const max = Math.max(...prods.map(p => p[key]), 1);
-  h += `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h4 style="margin:0">🏆 Sản phẩm lấy nhiều</h4>
+  h += `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h4 style="margin:0">🏭 Lấy từ xưởng nhiều</h4>
       <div class="seg" style="padding:3px"><button data-met="qty" class="${key === 'qty' ? 'on' : ''}" style="padding:5px 10px;font-size:12.5px">Số cái</button><button data-met="money" class="${key === 'money' ? 'on' : ''}" style="padding:5px 10px;font-size:12.5px">Theo tiền</button></div></div>` +
     prods.map((p, i) => `<div class="hbar"><div class="nm">${thumbHtml(p.code, 's')}<span style="overflow:hidden;text-overflow:ellipsis">${i < 3 ? ['🥇', '🥈', '🥉'][i] + ' ' : ''}${esc(p.code)}</span></div>
       <div class="tr"><div class="fl" style="width:${Math.max(2, p[key] / max * 100)}%;background:${gcol[p.group] || PALETTE[0]}"></div><div class="vl">${key === 'qty' ? fmtNum(p.qty) : fmtShort(p.money)}</div></div></div>`).join('') +
@@ -3558,6 +3601,7 @@ function renderReport(r, d) {
   }
   h += `<button class="btn" id="bcShare" style="width:100%">📤 Gửi báo cáo này</button>`;
   $('#bcData').innerHTML = h;
+  bindBan(r, d);
   $$('[data-met]').forEach(b => b.onclick = () => { RP.metric = b.dataset.met; renderReport(r, d); });
   $$('[data-mo]').forEach(tr => tr.onclick = () => { RP.period = 'thang'; RP.anchor = tr.dataset.mo + '-15'; loadReport(); window.scrollTo(0, 0); });
   $('#bcShare').onclick = () => shareText(reportText(r, d), 'Báo cáo ' + r.label);
@@ -3572,7 +3616,13 @@ function daysBetween(from, to) { const out = []; let d = dOf(from); const e = dO
 function reportText(r, d) {
   const T = d.totals;
   const L = [`📊 BÁO CÁO ${r.label.toUpperCase()}`, S.data?.shop || '', '', `Số phiếu: ${T.orders} · Tổng: ${fmtQty(T.qty)}`, `Tiền hàng: ${fmtMoney(T.sales)}`,
-    `Đã trả xưởng: ${fmtMoney(T.paidNow + T.collected)}`, `Nợ mới phát sinh: ${fmtMoney(T.newDebt)}`, '', '— Sản phẩm lấy nhiều —'];
+    `Đã trả xưởng: ${fmtMoney(T.paidNow + T.collected)}`, `Nợ mới phát sinh: ${fmtMoney(T.newDebt)}`, ''];
+  if (d.ban && d.ban.items.length) {
+    L.push(`— Sản phẩm bán nhiều (${fmtNum(d.ban.orders)} đơn, ${fmtNum(d.ban.qty)} cái) —`);
+    banGroups(d.ban).slice(0, 10).forEach((g, i) => { const c = banSum(soanGrid(g.rows), g.rows, 'color')[0]; L.push(`${i + 1}. ${g.code}: ${fmtNum(g.qty)} cái${c && c[0] ? ', nhiều nhất ' + c[0] + ' ' + fmtNum(c[1]) : ''}`); });
+    L.push('');
+  }
+  L.push('— Lấy từ xưởng nhiều —');
   d.products.forEach((p, i) => L.push(`${i + 1}. ${p.code} ${p.name}: ${fmtNum(p.qty)} ${p.unit}, ${fmtMoney(p.money)}`));
   if (d.months.length >= 2) { L.push('', '— Theo tháng —'); d.months.forEach(m => L.push(`T${+m.month.slice(5)}/${m.month.slice(0, 4)}: ${fmtMoney(m.money)}${m.top[0] ? ' · nhiều nhất ' + m.top[0].code + ' (' + fmtNum(m.top[0].qty) + ' cái)' : ''}`)); }
   return L.join('\n');
