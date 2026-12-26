@@ -471,7 +471,7 @@
    (hoặc để trống: app sẽ hỏi link khi mở lần đầu).
    ========================================================= */
 const API_URL = '';
-const BUILD = '2026-12-26-ton-kho';
+const BUILD = '2026-12-26-nhac-tele';
 
 /* ---------------------- Trạng thái ---------------------- */
 const S = { api: '', pin: '', user: '', data: null, draft: null, view: 'ghi', day: '', cust: '', debts: null };
@@ -2095,6 +2095,7 @@ function renderDay(d) {
       <button class="btn pri" id="sumBtn" style="flex:1.3">🧾 Xuất tổng hợp</button></div>
       <button class="btn big" id="driveBtn" style="margin-top:8px">☁️ Lưu tổng hợp ngày này lên Drive</button>
       <div class="mini" style="margin-top:4px">Hằng ngày app tự lưu lúc 23h30. Bấm nút này nếu cần lưu ngay hoặc lưu lại.</div></div>`;
+  if (tab === 'gui') h += '<button class="btn" id="teleBtn" style="width:100%;margin-bottom:12px">🔔 Nhắc gửi sổ qua Telegram</button>';
   if (tab === 'gui' && !bn.length) h += '<div class="empty">Ngày này chưa lấy hàng ở xưởng nào.</div>';
   if (tab === 'gui' && bn.length) {
     const what = {};
@@ -2119,6 +2120,7 @@ function renderDay(d) {
   bindEntries($('#dayBody'), () => loadDay(d.date), d.entries);
   const sb = $('#shareDay'); if (sb) sb.onclick = () => shareText(dayReport(d), 'Báo cáo ngày ' + fmtDate(d.date));
   const hb = $('#histBtn'); if (hb) hb.onclick = openHistory;
+  const tb = $('#teleBtn'); if (tb) tb.onclick = openTele;
   $$('[data-dtab]').forEach(b => b.onclick = () => { S.dayTab = b.dataset.dtab; renderDay(d); });
   const sbt = $('#sumBtn'); if (sbt) sbt.onclick = () => openDaySummary($('#sumDate').value || d.date);
   const dbt = $('#driveBtn'); if (dbt) dbt.onclick = async () => {
@@ -2160,6 +2162,43 @@ async function openHistory() {
   } catch (e) { const el = $('#histList'); if (el) el.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
 }
 
+/** Cài nhắc gửi sổ qua Telegram. Mã bot chỉ gửi lên máy chủ, không lưu trên máy này. */
+async function openTele() {
+  openSheet('<h2>🔔 Nhắc gửi sổ qua Telegram</h2><div id="teleBox"><div class="loading"><span class="spin"></span></div></div><button class="btn big" id="teleClose">Đóng</button>');
+  $('#teleClose').onclick = closeSheet;
+  let note = '';
+  const call = async (btn, payload, okMsg) => {
+    const t = btn.textContent; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    try { const r = await api('tele', payload); note = ''; draw(r); if (okMsg && !r.need) toast(okMsg, 4000); }
+    catch (e) { btn.disabled = false; btn.textContent = t; const n = $('#teleNote'); if (n) n.innerHTML = `<div class="errbox">${esc(e.message)}</div>`; }
+  };
+  const draw = (r, again) => {
+    const b = $('#teleBox'); if (!b) return;
+    if (!isEditor()) { b.innerHTML = `<div class="note i">${r.on ? 'Đang bật, nhắc lúc ' + esc(r.time) + '.' : 'Chưa bật.'} Người quản lý mới cài được.</div>`; return; }
+    if (r.ready && !again) {
+      b.innerHTML = `<div class="note i">Đang nhắn cho <b>${esc(r.name || 'Telegram của anh')}</b>${r.bot ? ' qua bot @' + esc(r.bot) : ''}.</div>
+        <label class="chk"><input type="checkbox" id="teleOn" ${r.on ? 'checked' : ''}> Bật nhắc</label>
+        <label class="f">Nhắc từ lúc</label><input class="in" type="time" id="teleTime" value="${esc(r.time)}">
+        <div class="mini" style="margin-top:6px">Từ giờ này, nếu hôm nay còn xưởng chưa gửi sổ thì nhắn <b>1 tin</b>. Gửi đủ rồi thì không nhắn. Sang ngày mới không nhắc lại ngày cũ.</div>
+        ${r.done ? '<div class="note i">Hôm nay đã nhắc rồi.</div>' : ''}${r.err ? `<div class="note w">Lần nhắc gần nhất bị lỗi: ${esc(r.err)}</div>` : ''}
+        <div id="teleNote"></div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="teleTest">Gửi thử</button><button class="btn pri" id="teleSave">Lưu</button></div>
+        <button class="btn sm" id="teleRe" style="margin-top:10px">Đổi bot / người nhận</button>`;
+      $('#teleSave').onclick = e => call(e.currentTarget, { op: 'set', on: $('#teleOn').checked, time: $('#teleTime').value }, '✅ Đã lưu');
+      $('#teleTest').onclick = e => call(e.currentTarget, { op: 'test' }, '✅ Đã gửi tin thử, xem Telegram nhé');
+      $('#teleRe').onclick = () => draw(r, true);
+      return;
+    }
+    b.innerHTML = `<div class="mini" style="font-size:14px;line-height:1.6">1. Trên Telegram tìm <b>@BotFather</b>, nhắn <b>/newbot</b>, đặt tên cho bot. BotFather gửi lại một mã.<br>2. Dán mã đó vào ô dưới.<br>3. Mở bot vừa tạo${r.bot ? ' (<b>@' + esc(r.bot) + '</b>)' : ''}, bấm <b>Start</b>.<br>4. Quay lại đây bấm <b>Kết nối</b>.</div>
+      <label class="f">Mã bot</label><input class="in" id="teleTok" type="password" autocomplete="off" placeholder="${r.token ? 'đã có mã, để trống nếu giữ nguyên' : '123456789:AAH…'}">
+      <div id="teleNote">${r.need ? `<div class="note w">Mã đúng rồi. Giờ mở bot <b>@${esc(r.bot)}</b> trên Telegram, bấm <b>Start</b>, rồi bấm Kết nối lần nữa.</div>` : ''}</div>
+      <button class="btn pri big" id="teleGo" style="margin-top:12px">Kết nối</button>`;
+    $('#teleGo').onclick = e => call(e.currentTarget, { op: 'connect', token: $('#teleTok').value.trim() }, '✅ Đã kết nối Telegram');
+  };
+  try { draw(await api('tele', { op: 'get' })); }
+  catch (e) { const b = $('#teleBox'); if (b) b.innerHTML = `<div class="errbox">${/Không rõ yêu cầu/.test(e.message) ? 'Máy chủ chưa cập nhật Code.gs bản mới.' : esc(e.message)}</div>`; }
+}
+
 function entryCard(e) {
   const cx = e.status !== 'OK';
   const isO = e.kind === 'order';
@@ -2168,8 +2207,8 @@ function entryCard(e) {
     <div class="top"><div class="who">${cx ? '<span class="badge c">Đã hủy</span>' : e.ret ? '<span class="badge p">Trả lại hàng</span>' : isO ? '<span class="badge o">Lấy hàng</span>' : '<span class="badge p">Trả tiền</span>'}${esc(e.xuong)}</div>
       <div class="amt">${fmtMoney(isO ? e.total : e.amount)}</div></div>
     <div class="meta">${esc(e.created || '')}${e.user ? ' · ' + esc(e.user) + ' ghi' : ''}<span class="full">${e.ret ? ' · trả lại ' + fmtQty(-e.qty) + (e.total ? ' · trừ nợ ' + fmtMoney(-e.total) : ' · chưa trừ tiền') : isO ? ' · ' + fmtQty(e.qty) + ' · trả ' + fmtMoney(e.paid) + (e.debt ? ' · nợ thêm <b style="color:var(--red)">' + fmtMoney(e.debt) + '</b>' : '') : ''}${e.balanceAfter !== undefined ? ' · còn nợ ' + fmtMoney(e.balanceAfter) : ''}</span></div>
-    ${e.ret ? `<div class="sum1">Trả lại ${fmtQty(-e.qty)}</div>` : ''}
-    ${isO && (e.lines || []).length ? `<div class="sum1">${esc(e.lines.map(l => l.code + '×' + fmtNum(Math.abs(l.qty))).join(', '))}</div>` : ''}
+    ${e.ret && !(e.lines || []).length ? `<div class="sum1">Trả lại ${fmtQty(-e.qty)}</div>` : ''}
+    ${isO && (e.lines || []).length ? `<div class="sum1">${e.ret ? 'Trả ' + fmtQty(-e.qty) + ': ' : ''}${esc(e.lines.map(l => l.code + '×' + fmtNum(Math.abs(l.qty))).join(', '))}</div>` : ''}
     ${isO && (e.lines || []).length ? `<div class="det">${e.lines.map(l => `<div class="dl">${thumbHtml(l.code, 's')}<div class="t"><b>${esc(l.code)}</b><small>${esc(l.name)}</small>${(l.stock || []).length ? `<small style="display:block;color:var(--teal)">📦 ${e.ret ? 'Trừ kho' : 'Vào kho'}: ${esc(l.stock.map(s => s.sku + ' ×' + fmtNum(s.qty)).join(', '))}</small>` : ''}</div><div class="m" style="font-weight:500">${fmtNum(e.ret ? -l.qty : l.qty)} × ${fmtNum(l.price)}</div><div class="m">${fmtMoney(l.qty * l.price)}</div></div>`).join('')}</div>` : ''}
     ${e.note ? `<div class="meta enote">📝 ${esc(e.note)}</div>` : ''}
     <div class="btns">
