@@ -1603,8 +1603,8 @@ function renderSoan() {
   if (S.view !== 'soan') return;
   const vpsOn = kx.lastPoll && Date.now() - kx.lastPoll < 3 * 60000, waiting = kx.req && (!last || last.at < kx.req);
   let h = `<div class="card">${kx.start ? `<button class="btn pri big" id="soCheck"${waiting ? ' disabled' : ''}>${waiting ? '<span class="spin"></span> Đang đọc ShipXanh…' : '🔄 Check đơn ShipXanh'}</button>
-      <div class="mini" style="margin-top:6px">Trừ kho theo các đơn đã in. Mã nào kho không đủ thì tự vào danh sách bên dưới. ${vpsOn ? '' : '<b style="color:var(--red)">Máy VPS đang không chạy.</b>'}</div>
-      ${last ? `<div class="mini" style="color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>` : ''}` : '<div class="mini">Chưa bật trừ kho ShipXanh (vào 👕 Hàng & giá → Tồn kho để bật). Vẫn thêm tay được.</div>'}
+      <div class="mini" style="margin-top:6px">Trừ kho theo các đơn đã in. Mã nào kho không đủ thì tự vào danh sách bên dưới. Không bấm thì 16h30 mỗi ngày app tự check. ${vpsOn ? '' : '<b style="color:var(--red)">Máy VPS đang không chạy.</b>'}</div>
+      ${last ? `<div class="mini" style="color:${last.ok ? 'var(--muted)' : 'var(--red)'}">${last.ok ? '✅ Đã cập nhật' : '⚠️ Lần gần nhất'} lúc ${atText(last.at)}${last.auto ? ' (tự động)' : ''}: ${esc(last.msg)}</div>` : ''}` : '<div class="mini">Chưa bật trừ kho ShipXanh (vào 👕 Hàng & giá → Tồn kho để bật). Vẫn thêm tay được.</div>'}
       <button class="btn big" id="soAdd" style="margin-top:10px">＋ Thêm hàng cần lấy</button>
       ${items.length ? `<button class="btn big" id="soHold" style="margin-top:10px">🌇 Để chiều lấy một thể</button>
       <div class="mini" style="margin-top:6px">Đi lấy luôn thì không cần bấm. Để chiều thì lần Check đơn sau có đơn mới, app tự gộp chung một danh sách.</div>` : ''}</div>`;
@@ -2294,6 +2294,19 @@ const agoText = ms => {
   const m = Math.round((Date.now() - ms) / 60000);
   return m < 1 ? 'vừa xong' : m < 60 ? m + ' phút trước' : m < 1440 ? Math.round(m / 60) + ' giờ trước' : Math.round(m / 1440) + ' ngày trước';
 };
+/** "16:31 ngày 26/12/2026" theo giờ Việt Nam. */
+const atText = ms => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.hour}:${p.minute} ngày ${p.day}/${p.month}/${p.year}`;
+};
+/** Dòng "Đã cập nhật lúc…" dưới nút tiền TikTok. Hai shop về lệch nhau quá 15 phút thì ghi riêng từng shop. */
+function tkDoneHtml(d) {
+  const l = (d.shops || []).filter(s => s.source === 'Tiện ích TikTok' && s.atMs), rq = d.request || {};
+  if (!l.length) return '';
+  const line = (ms, name) => `<div style="color:var(--teal);font-weight:700">✅ ${name ? esc(name) + ': đ' : 'Đ'}ã cập nhật lúc ${atText(ms)}${rq.by === 'Tự động' && ms >= rq.atMs ? ' (tự động)' : ''}</div>`;
+  const at = l.map(s => s.atMs), max = Math.max(...at);
+  return max - Math.min(...at) < 15 * 60000 ? line(max) : l.map(s => line(s.atMs, s.name)).join('');
+}
 /** Tồn kho nằm ở Hàng & giá nhưng dùng chung số liệu với trang Tiền. */
 const stockOpen = () => S.view === 'gia' && G.tab === 'ton';
 function renderMoney() {
@@ -2335,7 +2348,7 @@ function renderMoney() {
   const waiting = !!moneyWait;
   h += `<button class="btn pri" id="tkBtn" style="width:100%;font-size:17px;padding:14px" ${waiting ? 'disabled' : ''}>
       ${waiting ? '<span class="spin"></span> Đang lấy số từ TikTok…' : '🔄 Cập nhật tiền TikTok'}</button>
-    <small class="mini" style="display:block;margin:6px 2px 12px">${vpsAlive ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + (d.lastPoll ? 'từ ' + agoText(d.lastPoll) : 'lần nào') + ' – kiểm tra 2 Chrome trên VPS còn mở.'}
+    <small class="mini" style="display:block;margin:6px 2px 12px">${tkDoneHtml(d)}<div>Không bấm thì 12 giờ đêm mỗi ngày app tự cập nhật.</div>${vpsAlive ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + (d.lastPoll ? 'từ ' + agoText(d.lastPoll) : 'lần nào') + ' – kiểm tra 2 Chrome trên VPS còn mở.'}
       ${waiting ? ' · Mỗi shop mất khoảng 20–40 giây.' : ''}</small>`;
 
   // Tài khoản ngân hàng
@@ -2485,7 +2498,7 @@ function addSpendForm() {
 }
 
 /* ---- Hàng & giá → Tồn kho theo SKU (mã + màu + size). Tiền = tồn × Giá chung của mã SP ở Hàng & giá.
-   Bấm nút thì tiện ích trên VPS trừ theo các lượt in ShipXanh mới (không còn chạy theo giờ); đơn hủy ngang cộng lại qua nút Check đơn hủy ngang, hàng hoàn thì bấm tay. ---- */
+   Bấm nút thì tiện ích trên VPS trừ theo các lượt in ShipXanh mới (không bấm thì 16h30 tự chạy); đơn hủy ngang cộng lại qua nút Check đơn hủy ngang, hàng hoàn thì bấm tay. ---- */
 const fmtShortM = n => n ? fmtShort(n) : '0đ';
 const stockPrice = code => listPrice(defList(), code);
 const LOW_STOCK = 2;
@@ -2544,12 +2557,12 @@ function renderStock(head, sk) {
   h += `<div class="card"><div class="mrow" style="align-items:center"><b style="color:var(--ink)">🤖 Trừ kho theo ShipXanh</b>
       <span style="color:${kx.start ? 'var(--teal)' : 'var(--muted)'};font-weight:700">${kx.start ? 'ĐANG BẬT' : 'CHƯA BẬT'}</span></div>`;
   if (kx.start) {
-    h += `<small class="mini" style="display:block">Chỉ chạy khi bấm nút, không tự chạy theo giờ. VPS mở ShipXanh, đọc các lượt in mới (từ ${new Date(kx.start).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}) rồi trừ kho. Mỗi lượt in chỉ trừ 1 lần.</small>`;
+    h += `<small class="mini" style="display:block">Chạy khi bấm nút, và tự chạy lúc 16h30 mỗi ngày. VPS mở ShipXanh, đọc các lượt in mới (từ ${new Date(kx.start).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}) rồi trừ kho. Mỗi lượt in chỉ trừ 1 lần.</small>`;
   } else {
     h += `<small class="mini" style="display:block">Cách bật: <b>1.</b> Bấm <b>📥 Lấy SKU từ ShipXanh</b> để có sẵn danh sách SKU. <b>2.</b> Gõ số đang tồn cho từng SKU (bấm ✏️). <b>3.</b> Bấm <b>▶️ Bắt đầu trừ kho</b> – chỉ các lượt in sau lúc đó mới bị trừ.</small>`;
   }
   h += `<div class="mini" style="margin-top:6px">${vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + (kx.lastPoll ? agoText(kx.lastPoll) : '(chưa lần nào)') + ' – kiểm tra Chrome trên VPS'}</div>`;
-  if (last) h += `<div class="mini" style="margin-top:2px;color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần chạy gần nhất ${agoText(last.at)}: ${esc(last.msg)}</div>`;
+  if (last) h += `<div class="mini" style="margin-top:2px;color:${last.ok ? 'var(--muted)' : 'var(--red)'}">Lần chạy gần nhất lúc ${atText(last.at)}${last.auto ? ' (tự động)' : ''}: ${esc(last.msg)}</div>`;
   if (waiting) h += `<div class="mini" style="margin-top:2px;color:var(--pri)">⏳ Đang chờ VPS làm (1–3 phút)…</div>`;
   h += `<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">` +
     (kx.start ? `<button class="btn pri sm" id="kxRun" style="flex:1">🔄 Trừ kho ngay</button>` : '') +
