@@ -284,7 +284,7 @@
   .mtabs button small { display: block; font-size: 11.5px; font-weight: 500; }
   .selbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 72px); z-index: 25;
     background: var(--pri-d); color: #fff; border: 0; border-radius: 99px; padding: 11px 18px; font-weight: 700; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.25); white-space: nowrap; }
-  .gtabs { display: flex; gap: 2px; background: #e6e9f0; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
+  .gtabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; background: #e6e9f0; border-radius: 12px; padding: 4px; margin-bottom: 10px; position: sticky; top: calc(env(safe-area-inset-top) + 50px); z-index: 15; }
   .gtabs button { flex: 1 1 auto; white-space: nowrap; border: 0; background: none; border-radius: 9px; padding: 8px 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
   .gtabs button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
   table.gt { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
@@ -678,7 +678,7 @@ function go(v) {
   if (v === 'soan') loadSoan();
   if (v === 'ngay') loadDay(S.day || todayStr());
   if (v === 'no') loadDebts();
-  if (v === 'gia') { renderGia(); if (G.tab === 'ton') loadMoney(true); }
+  if (v === 'gia') { renderGia(); if (stockOpen()) loadMoney(true); }
   if (v === 'bc') loadReport();
   if (v === 'tien') loadMoney();
 }
@@ -2419,7 +2419,7 @@ function tkDoneHtml(d) {
   return max - Math.min(...at) < 15 * 60000 ? line(max) : l.map(s => line(s.atMs, s.name)).join('');
 }
 /** Tồn kho nằm ở Hàng & giá nhưng dùng chung số liệu với trang Tiền. */
-const stockOpen = () => S.view === 'gia' && G.tab === 'ton';
+const stockOpen = () => S.view === 'gia' && (G.tab === 'ton' || G.tab === 'tl');
 function renderMoney() {
   const d = S.money; if (!d) return;
   if (S.view === 'gia') { if (stockOpen()) renderGia(); return; }
@@ -2759,6 +2759,76 @@ function renderStock(head, sk) {
   $$('[data-skedit]').forEach(b => b.onclick = () => stockEditForm(b.dataset.skedit));
   const qi = $('#skQ');
   if (qi) qi.oninput = () => { S.stockQ = qi.value; renderMoney(); const n = $('#skQ'); n.focus(); n.setSelectionRange(qi.value.length, qi.value.length); };
+}
+
+/* ---- Thanh lý: các mã bán chung kho với web patojd.com ---- */
+let tlTimer = null;
+const tlCho = () => Object.values(S.money?.tl?.sx || {}).filter(x => x.tt === 'Chờ' && x.dung).length;
+function tlWatch() {
+  clearTimeout(tlTimer);
+  const end = Date.now() + 20 * 60000;
+  const tick = async () => {
+    if (!stockOpen() || Date.now() > end) return;
+    await loadMoney(true);
+    if (!tlCho()) { toast('✅ ShipXanh đã cập nhật xong, xem kết quả từng màu/size.', 4000); return; }
+    tlTimer = setTimeout(tick, 10000);
+  };
+  tlTimer = setTimeout(tick, 10000);
+}
+
+function renderThanhLy(head, sk) {
+  const t = S.money.tl, ed = isEditor();
+  if (!t) { $('#giaBody').innerHTML = head + '<div class="note e">Máy chủ chưa cập nhật Code.gs bản mới nên chưa có trang Thanh lý.</div>'; return; }
+  const gs = t.codes.map(c => ({ c, g: sk.groups.find(g => codeKey(g.code) === c.key) })), cho = tlCho();
+  const qty = gs.reduce((a, x) => a + (x.g?.qty || 0), 0);
+  const vpsOn = t.poll3 && Date.now() - t.poll3 < 3 * 60000, webErr = /^LỖI/.test(t.webMsg);
+  let h = head + `<div class="card bigdebt"><span>Hàng thanh lý bán chung với web</span><b>${fmtNum(qty)} cái</b><small class="mini" style="display:block">${gs.length} mã</small></div>`;
+  if (gs.length) h += `<button class="btn pri big" id="tlAll" style="margin-bottom:8px" ${cho ? 'disabled' : ''}>${cho ? '<span class="spin"></span> Đang cập nhật ShipXanh, còn ' + cho + ' màu/size…' : '🔄 Cập nhật kho tất cả mã'}</button>`;
+  if (ed) h += `<button class="btn" id="tlAdd" style="width:100%;margin-bottom:10px">＋ Thêm mã thanh lý</button>`;
+  h += `<div class="card"><div class="mini">${!t.poll3 ? '🔴 Tiện ích trên VPS chưa cập nhật bản 1.3 nên chưa sửa được ShipXanh' : vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + agoText(t.poll3) + ' – kiểm tra Chrome trên VPS'}</div>
+    <div class="mini" style="margin-top:2px;color:${webErr ? 'var(--red)' : 'var(--muted)'}">🌐 Web ${t.webAt ? 'đồng bộ ' + agoText(t.webAt) + (webErr ? ': ' + esc(t.webMsg) : '') : 'chưa đồng bộ lần nào'} · tự chạy 10 phút một lần</div>
+    <div class="mini" style="margin-top:2px">📦 ShipXanh đổi khi bấm nút. Màu/size nào hết hàng thì tự về 0, 1 tiếng xem một lần.</div></div>`;
+  if (!gs.length) h += '<div class="empty">Chưa có mã thanh lý nào.</div>';
+  const sxText = r => {
+    const x = t.sx[r.key]; if (!x) return '';
+    const m = x.tt === 'Chờ' ? '⏳ ' + (x.kq ? x.kq + ', sẽ thử lại' : 'chờ sửa trên ShipXanh') : x.tt === 'LỖI' ? '❌ ' + x.kq : x.tt === 'Xong' ? '✅ ' + x.kq + (x.at ? ' · ' + agoText(x.at) : '') : '';
+    return m ? `<br><small style="color:${x.tt === 'LỖI' ? 'var(--red)' : 'var(--muted)'}">${esc(m)}</small>` : '';
+  };
+  gs.forEach(({ c, g }) => {
+    h += `<div class="card" style="padding:10px 12px"><div class="mrow" style="align-items:center;gap:8px">${thumbHtml(g?.code || c.code, 's')}
+        <span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(g?.code || c.code)}</b> ${esc(g?.name || '')}<br><small style="color:var(--muted)">Còn ${fmtNum(g?.qty || 0)} cái</small></span></div>
+      <div class="mini" style="padding-bottom:6px">🌐 ${esc(c.web || 'Chờ nối web, tối đa 10 phút')}</div>
+      <div class="row" style="gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap"><button class="btn pri sm" data-tlup="${esc(c.code)}" style="flex:1" ${cho ? 'disabled' : ''}>🔄 Cập nhật</button>
+        <button class="btn sm" data-sknew="${esc(g?.code || c.code)}" style="flex:1">📥 Nhập / đếm</button>${ed ? `<button class="btn sm" data-tlbo="${esc(c.code)}">Bỏ</button>` : ''}</div>` +
+      (g?.rows || []).map(r => `<div class="mrow" style="align-items:center;gap:8px"><span style="flex:1;min-width:0;color:var(--ink)">${esc(skuVariant(r))}<br><small style="color:var(--muted)">${esc(r.sku)}</small>${sxText(r)}</span>
+        <b style="font-size:18px;color:${qtyColor(r.qty)}">${fmtNum(r.qty)}</b><button class="btn sm" data-skedit="${esc(r.key)}" title="Sửa số tồn" style="flex:0 0 auto">✏️</button></div>`).join('') + '</div>';
+  });
+  $('#giaBody').innerHTML = h;
+  const goi = async (body, msg) => {
+    $$('#giaBody .btn').forEach(b => b.disabled = true);
+    try { const r = await api('thanhLy', body); S.money.tl = r.tl; toast(msg(r), 4500); if (body.op === 'capNhat') tlWatch(); } catch (e) { toast(e.message, 5000); }
+    renderMoney();
+  };
+  const up = code => confirmBox(code ? 'Cập nhật kho ' + code + '?' : 'Cập nhật kho mọi mã thanh lý?',
+    'ShipXanh sẽ được đặt đúng bằng số tồn trong app. Web tự theo trong 10 phút.\n\nĐơn TikTok chưa in thì kho chưa trừ, nên hãy in đơn và bấm Check đơn trước, kẻo ShipXanh bị cộng lại số đã bán.', 'Cập nhật')
+    .then(y => y && goi({ op: 'capNhat', code }, r => `Đã gửi ${r.n} màu/size. VPS bắt đầu sửa trong 1–2 phút.`));
+  if ($('#tlAll')) $('#tlAll').onclick = () => up('');
+  $$('[data-tlup]').forEach(b => b.onclick = () => up(b.dataset.tlup));
+  $$('[data-tlbo]').forEach(b => b.onclick = () => confirmBox('Bỏ ' + b.dataset.tlbo + ' khỏi thanh lý?', 'Web và ShipXanh giữ nguyên số đang có, từ đó không tự đổi theo kho nữa.', 'Bỏ', true)
+    .then(y => y && goi({ op: 'bo', code: b.dataset.tlbo }, () => 'Đã bỏ ' + b.dataset.tlbo)));
+  $$('[data-sknew]').forEach(b => b.onclick = () => stockEntryForm(b.dataset.sknew));
+  $$('[data-skedit]').forEach(b => b.onclick = () => stockEditForm(b.dataset.skedit));
+  if ($('#tlAdd')) $('#tlAdd').onclick = () => {
+    const draw = q => {
+      const nq = norm(q).replace(/\s+/g, ''), l = sk.groups.filter(g => !t.codes.some(c => c.key === codeKey(g.code)) && (!nq || norm(g.code + g.name).replace(/\s+/g, '').includes(nq)))
+        .sort((a, b) => (b.qty > 0) - (a.qty > 0)).slice(0, 12);
+      $('#tlList').innerHTML = l.map(g => `<div class="pi" data-tlp="${esc(g.code)}">${thumbHtml(g.code)}<div class="t"><b>${esc(g.code)} · còn ${fmtNum(g.qty)}</b><span>${esc(g.name)}</span></div></div>`).join('') || '<div class="mini" style="padding:8px">Không có mã nào khớp trong kho.</div>';
+      $$('#tlList [data-tlp]').forEach(e => e.onclick = () => { closeSheet(); goi({ op: 'them', code: e.dataset.tlp }, () => 'Đã thêm ' + e.dataset.tlp + '. Trong 10 phút web sẽ bán theo số tồn này.'); });
+    };
+    openSheet(`<h2>＋ Thêm mã thanh lý</h2><div class="note w" style="margin:0 0 10px">Thêm xong, số tồn trên web của mã này sẽ bị thay bằng số tồn trong app. Màu/size đang ghi 0 thì web báo hết hàng.</div>
+      <input class="in" id="tlQ" placeholder="Gõ mã SP (vd 24) hoặc tên…" autocomplete="off"><div class="sugg" id="tlList"></div><div class="row" style="margin-top:12px"><button class="btn" id="tlNo">Thôi</button></div>`);
+    $('#tlNo').onclick = closeSheet; $('#tlQ').oninput = e => draw(e.target.value); draw(''); setTimeout(() => $('#tlQ')?.focus(), 50);
+  };
 }
 
 /** Sửa tay số tồn của một SKU. */
@@ -3206,18 +3276,18 @@ function renderGia() {
   if (!S.data) { $('#giaBody').innerHTML = '<div class="loading"><span class="spin"></span></div>'; return; }
   const L = lists();
   if (!G.lists) G.lists = new Set(L);
-  const tabs = [['sp', 'Sản phẩm'], ['ton', 'Tồn kho'], ['dieu', 'Tăng giảm'], ['rieng', 'Giá riêng'], ['khach', 'Xưởng'], ['ls', 'Lịch sử']];
+  const tabs = [['sp', 'Sản phẩm'], ['ton', 'Tồn kho'], ['tl', 'Thanh lý'], ['dieu', 'Tăng giảm'], ['rieng', 'Giá riêng'], ['khach', 'Xưởng'], ['ls', 'Lịch sử']];
   let h = `<div class="gtabs">${tabs.map(([k, t]) => `<button data-gt="${k}" class="${G.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-  const ton = G.tab === 'ton' && S.money;
-  if (ton) renderStock(h, stockSummary(S.money.stockItems || []));
-  else if (G.tab === 'ton') h += S.moneyErr ? `<div class="errbox">${esc(S.moneyErr)}</div>` : '<div class="loading"><span class="spin"></span></div>';
+  const ton = stockOpen() && S.money;
+  if (ton) (G.tab === 'tl' ? renderThanhLy : renderStock)(h, stockSummary(S.money.stockItems || []));
+  else if (stockOpen()) h += S.moneyErr ? `<div class="errbox">${esc(S.moneyErr)}</div>` : '<div class="loading"><span class="spin"></span></div>';
   if (G.tab === 'sp') h += giaSP(L);
   if (G.tab === 'dieu') h += giaDieu(L);
   if (G.tab === 'khach') h += giaKhach();
   if (G.tab === 'rieng') h += giaRieng(L);
   if (G.tab === 'ls') h += `<div class="card"><h4>Lịch sử đổi giá</h4><div class="loglist" id="plog"><div class="loading"><span class="spin"></span></div></div></div>`;
   if (!ton) $('#giaBody').innerHTML = h;
-  $$('[data-gt]').forEach(b => b.onclick = () => { G.tab = b.dataset.gt; S.moneyErr = ''; renderGia(); window.scrollTo(0, 0); if (G.tab === 'ton') loadMoney(true); });
+  $$('[data-gt]').forEach(b => b.onclick = () => { G.tab = b.dataset.gt; S.moneyErr = ''; renderGia(); window.scrollTo(0, 0); if (stockOpen()) loadMoney(true); });
   if (G.tab === 'sp') bindSP();
   if (G.tab === 'dieu') bindDieu();
   if (G.tab === 'khach') bindKhach();
