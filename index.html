@@ -2763,45 +2763,50 @@ function renderStock(head, sk) {
 
 /* ---- Thanh lý: các mã bán chung kho với web patojd.com ---- */
 let tlTimer = null;
-const tlCho = () => Object.values(S.money?.tl?.sx || {}).filter(x => x.tt === 'Chờ' && x.dung).length;
+const tlCho = () => !!S.money?.tl?.cho;
 function tlWatch() {
   clearTimeout(tlTimer);
-  const end = Date.now() + 20 * 60000;
+  const end = Date.now() + 10 * 60000;
   const tick = async () => {
     if (!stockOpen() || Date.now() > end) return;
     await loadMoney(true);
-    if (!tlCho()) { toast('✅ ShipXanh đã cập nhật xong, xem kết quả từng màu/size.', 4000); return; }
-    tlTimer = setTimeout(tick, 10000);
+    const k = S.money?.tl?.doc;
+    if (!tlCho()) { if (k) toast((k.ok ? '✅ ' : '⚠️ ') + k.msg, 5000); return; }
+    tlTimer = setTimeout(tick, 8000);
   };
-  tlTimer = setTimeout(tick, 10000);
+  tlTimer = setTimeout(tick, 8000);
 }
 
 function renderThanhLy(head, sk) {
   const t = S.money.tl, ed = isEditor();
-  if (!t) { $('#giaBody').innerHTML = head + '<div class="note e">Máy chủ chưa cập nhật Code.gs bản mới nên chưa có trang Thanh lý.</div>'; return; }
+  if (!t || !('poll4' in t)) { $('#giaBody').innerHTML = head + '<div class="note e">Máy chủ chưa cập nhật Code.gs bản mới nên chưa có trang Thanh lý.</div>'; return; }
   const gs = t.codes.map(c => ({ c, g: sk.groups.find(g => codeKey(g.code) === c.key) })), cho = tlCho();
   const qty = gs.reduce((a, x) => a + (x.g?.qty || 0), 0);
-  const vpsOn = t.poll3 && Date.now() - t.poll3 < 3 * 60000, webErr = /^LỖI/.test(t.webMsg);
+  const vpsOn = t.poll4 && Date.now() - t.poll4 < 3 * 60000, webErr = /^LỖI/.test(t.webMsg);
   let h = head + `<div class="card bigdebt"><span>Hàng thanh lý bán chung với web</span><b>${fmtNum(qty)} cái</b><small class="mini" style="display:block">${gs.length} mã</small></div>`;
-  if (gs.length) h += `<button class="btn pri big" id="tlAll" style="margin-bottom:8px" ${cho ? 'disabled' : ''}>${cho ? '<span class="spin"></span> Đang cập nhật ShipXanh, còn ' + cho + ' màu/size…' : '🔄 Cập nhật kho tất cả mã'}</button>`;
+  if (gs.length) h += `<button class="btn pri big" id="tlAll" style="margin-bottom:8px" ${cho ? 'disabled' : ''}>${cho ? '<span class="spin"></span> Đang đọc kho ShipXanh, đợi 1–2 phút…' : '🔄 Cập nhật kho từ ShipXanh'}</button>`;
   if (ed) h += `<button class="btn" id="tlAdd" style="width:100%;margin-bottom:10px">＋ Thêm mã thanh lý</button>`;
-  h += `<div class="card"><div class="mini">${!t.poll3 ? '🔴 Tiện ích trên VPS chưa cập nhật bản 1.3 nên chưa sửa được ShipXanh' : vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + agoText(t.poll3) + ' – kiểm tra Chrome trên VPS'}</div>
+  h += `<div class="card"><div class="mini">${!t.poll4 ? '🔴 Tiện ích trên VPS chưa cập nhật bản 1.4 nên chưa đọc được kho ShipXanh' : vpsOn ? '🟢 Máy VPS đang chạy' : '🔴 Máy VPS chưa hỏi máy chủ ' + agoText(t.poll4) + ' – kiểm tra Chrome trên VPS'}</div>
     <div class="mini" style="margin-top:2px;color:${webErr ? 'var(--red)' : 'var(--muted)'}">🌐 Web ${t.webAt ? 'đồng bộ ' + agoText(t.webAt) + (webErr ? ': ' + esc(t.webMsg) : '') : 'chưa đồng bộ lần nào'} · tự chạy 10 phút một lần</div>
-    <div class="mini" style="margin-top:2px">📦 ShipXanh đổi khi bấm nút. Màu/size nào hết hàng thì tự về 0, 1 tiếng xem một lần.</div></div>`;
+    ${t.doc ? `<div class="mini" style="margin-top:2px;color:${t.doc.ok ? 'var(--muted)' : 'var(--red)'}">📦 ${esc(t.doc.msg)} · ${agoText(t.doc.at)}</div>` : ''}
+    <div class="mini" style="margin-top:6px">Muốn đổi số: <b>sửa trên ShipXanh</b> rồi bấm Cập nhật kho, app và web đổi theo. Đơn web làm hết hàng thì ShipXanh tự về 0, 1 tiếng xem một lần.</div></div>`;
+  if (t.doc?.loi?.length) h += `<div class="note w" style="margin:0 0 10px"><b>Chưa lấy được ${t.doc.loi.length} màu/size, app giữ số cũ:</b><br>${t.doc.loi.map(esc).join('<br>')}</div>`;
   if (!gs.length) h += '<div class="empty">Chưa có mã thanh lý nào.</div>';
   const sxText = r => {
-    const x = t.sx[r.key]; if (!x) return '';
-    const m = x.tt === 'Chờ' ? '⏳ ' + (x.kq ? x.kq + ', sẽ thử lại' : 'chờ sửa trên ShipXanh') : x.tt === 'LỖI' ? '❌ ' + x.kq : x.tt === 'Xong' ? '✅ ' + x.kq + (x.at ? ' · ' + agoText(x.at) : '') : '';
-    return m ? `<br><small style="color:${x.tt === 'LỖI' ? 'var(--red)' : 'var(--muted)'}">${esc(m)}</small>` : '';
+    const x = t.sx[r.key], b = t.ban[r.key] || 0, l = [];
+    if (b > 0) l.push('🌐 Web bán ' + b + ' cái từ lần cập nhật trước');
+    if (x && x.tt === 'LỖI') l.push('❌ ShipXanh chưa về 0: ' + x.kq);
+    else if (x && x.tt === 'Chờ' && r.qty <= 0) l.push('⏳ chờ sửa ShipXanh về 0' + (x.kq ? ' (' + x.kq + ')' : ''));
+    else if (x && x.tt === 'Xong' && r.qty <= 0) l.push('✅ ' + x.kq + (x.at ? ' · ' + agoText(x.at) : ''));
+    return l.length ? `<br><small style="color:${x && x.tt === 'LỖI' ? 'var(--red)' : 'var(--muted)'}">${l.map(esc).join('<br>')}</small>` : '';
   };
   gs.forEach(({ c, g }) => {
     h += `<div class="card" style="padding:10px 12px"><div class="mrow" style="align-items:center;gap:8px">${thumbHtml(g?.code || c.code, 's')}
         <span style="flex:1;min-width:0;color:var(--ink)"><b>${esc(g?.code || c.code)}</b> ${esc(g?.name || '')}<br><small style="color:var(--muted)">Còn ${fmtNum(g?.qty || 0)} cái</small></span></div>
       <div class="mini" style="padding-bottom:6px">🌐 ${esc(c.web || 'Chờ nối web, tối đa 10 phút')}</div>
-      <div class="row" style="gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap"><button class="btn pri sm" data-tlup="${esc(c.code)}" style="flex:1" ${cho ? 'disabled' : ''}>🔄 Cập nhật</button>
-        <button class="btn sm" data-sknew="${esc(g?.code || c.code)}" style="flex:1">📥 Nhập / đếm</button>${ed ? `<button class="btn sm" data-tlbo="${esc(c.code)}">Bỏ</button>` : ''}</div>` +
+      <div class="row" style="gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;flex-wrap:wrap"><button class="btn pri sm" data-tlup="${esc(c.code)}" style="flex:1" ${cho ? 'disabled' : ''}>🔄 Cập nhật</button>${ed ? `<button class="btn sm" data-tlbo="${esc(c.code)}">Bỏ</button>` : ''}</div>` +
       (g?.rows || []).map(r => `<div class="mrow" style="align-items:center;gap:8px"><span style="flex:1;min-width:0;color:var(--ink)">${esc(skuVariant(r))}<br><small style="color:var(--muted)">${esc(r.sku)}</small>${sxText(r)}</span>
-        <b style="font-size:18px;color:${qtyColor(r.qty)}">${fmtNum(r.qty)}</b><button class="btn sm" data-skedit="${esc(r.key)}" title="Sửa số tồn" style="flex:0 0 auto">✏️</button></div>`).join('') + '</div>';
+        <b style="font-size:18px;color:${qtyColor(r.qty)}">${fmtNum(r.qty)}</b></div>`).join('') + '</div>';
   });
   $('#giaBody').innerHTML = h;
   const goi = async (body, msg) => {
@@ -2809,12 +2814,17 @@ function renderThanhLy(head, sk) {
     try { const r = await api('thanhLy', body); S.money.tl = r.tl; toast(msg(r), 4500); if (body.op === 'capNhat') tlWatch(); } catch (e) { toast(e.message, 5000); }
     renderMoney();
   };
-  const up = code => confirmBox(code ? 'Cập nhật kho ' + code + '?' : 'Cập nhật kho mọi mã thanh lý?',
-    'ShipXanh sẽ được đặt đúng bằng số tồn trong app. Web tự theo trong 10 phút.\n\nĐơn TikTok chưa in thì kho chưa trừ, nên hãy in đơn và bấm Check đơn trước, kẻo ShipXanh bị cộng lại số đã bán.', 'Cập nhật')
-    .then(y => y && goi({ op: 'capNhat', code }, r => `Đã gửi ${r.n} màu/size. VPS bắt đầu sửa trong 1–2 phút.`));
+  const up = code => {
+    const ks = gs.filter(x => !code || x.c.code === code).flatMap(x => x.g?.rows || []).filter(r => t.ban[r.key] > 0);
+    confirmBox(code ? 'Cập nhật kho ' + code + ' từ ShipXanh?' : 'Cập nhật kho mọi mã từ ShipXanh?',
+      'App sẽ lấy số đang ghi trên ShipXanh, web tự theo trong 10 phút.\n\n'
+      + (ks.length ? 'WEB ĐÃ BÁN mà ShipXanh chưa trừ, hãy trừ trên ShipXanh trước:\n' + ks.map(r => '• ' + r.sku + ': ' + t.ban[r.key] + ' cái').join('\n') + '\n\n' : '')
+      + 'Đơn TikTok đã đặt thì in hết và bấm Check đơn trước, kẻo app bị trừ 2 lần.', 'Cập nhật')
+      .then(y => y && goi({ op: 'capNhat', code }, () => 'Đã gửi lệnh. VPS mở một thẻ ShipXanh để đọc, đợi 1–2 phút.'));
+  };
   if ($('#tlAll')) $('#tlAll').onclick = () => up('');
   $$('[data-tlup]').forEach(b => b.onclick = () => up(b.dataset.tlup));
-  $$('[data-tlbo]').forEach(b => b.onclick = () => confirmBox('Bỏ ' + b.dataset.tlbo + ' khỏi thanh lý?', 'Web và ShipXanh giữ nguyên số đang có, từ đó không tự đổi theo kho nữa.', 'Bỏ', true)
+  $$('[data-tlbo]').forEach(b => b.onclick = () => confirmBox('Bỏ ' + b.dataset.tlbo + ' khỏi thanh lý?', 'Web giữ nguyên số đang có, từ đó không tự đổi theo kho nữa.', 'Bỏ', true)
     .then(y => y && goi({ op: 'bo', code: b.dataset.tlbo }, () => 'Đã bỏ ' + b.dataset.tlbo)));
   $$('[data-sknew]').forEach(b => b.onclick = () => stockEntryForm(b.dataset.sknew));
   $$('[data-skedit]').forEach(b => b.onclick = () => stockEditForm(b.dataset.skedit));
@@ -2825,7 +2835,7 @@ function renderThanhLy(head, sk) {
       $('#tlList').innerHTML = l.map(g => `<div class="pi" data-tlp="${esc(g.code)}">${thumbHtml(g.code)}<div class="t"><b>${esc(g.code)} · còn ${fmtNum(g.qty)}</b><span>${esc(g.name)}</span></div></div>`).join('') || '<div class="mini" style="padding:8px">Không có mã nào khớp trong kho.</div>';
       $$('#tlList [data-tlp]').forEach(e => e.onclick = () => { closeSheet(); goi({ op: 'them', code: e.dataset.tlp }, () => 'Đã thêm ' + e.dataset.tlp + '. Trong 10 phút web sẽ bán theo số tồn này.'); });
     };
-    openSheet(`<h2>＋ Thêm mã thanh lý</h2><div class="note w" style="margin:0 0 10px">Thêm xong, số tồn trên web của mã này sẽ bị thay bằng số tồn trong app. Màu/size đang ghi 0 thì web báo hết hàng.</div>
+    openSheet(`<h2>＋ Thêm mã thanh lý</h2><div class="note w" style="margin:0 0 10px">Thêm xong, số tồn trên web của mã này sẽ bị thay bằng số tồn trong app. Màu/size đang ghi 0 thì web báo hết hàng. App chưa đúng số thì sửa trên ShipXanh rồi bấm Cập nhật kho.</div>
       <input class="in" id="tlQ" placeholder="Gõ mã SP (vd 24) hoặc tên…" autocomplete="off"><div class="sugg" id="tlList"></div><div class="row" style="margin-top:12px"><button class="btn" id="tlNo">Thôi</button></div>`);
     $('#tlNo').onclick = closeSheet; $('#tlQ').oninput = e => draw(e.target.value); draw(''); setTimeout(() => $('#tlQ')?.focus(), 50);
   };
